@@ -1,0 +1,16 @@
+{
+  "name": "vibemusic-telegram-miniapp",
+  "version": "1.0.0",
+  "description": "VibeMusic Telegram Mini App with verified Telegram WebApp auth, SoundCloud/Audius streaming, live lyrics, and Black-Violet / Black-Blue glass themes.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

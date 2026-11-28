@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: vibemusic-miniapp
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: NODE_VERSION
+        value: 20

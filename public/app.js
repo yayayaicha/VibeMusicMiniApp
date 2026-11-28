@@ -58,6 +58,8 @@
     isPlaying: false,
     repeatOne: false,
     abLoop: { a: null, b: null },
+    playbackRate: 1.0,
+    pitchMode: false,
 
     // Lyrics & Canvas
     lyricsData: null,
@@ -151,6 +153,8 @@
         playlists: appState.playlists,
         taste: appState.taste,
         lyricSync: appState.lyricSync,
+        playbackRate: appState.playbackRate,
+        pitchMode: appState.pitchMode,
       };
       localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(payload));
     } catch (_) {}
@@ -186,6 +190,10 @@
     if (Array.isArray(st.playlists)) appState.playlists = st.playlists;
     if (st.taste && typeof st.taste === 'object') appState.taste = st.taste;
     if (st.lyricSync && typeof st.lyricSync === 'object') appState.lyricSync = st.lyricSync;
+    if (typeof st.playbackRate === 'number' && Number.isFinite(st.playbackRate)) {
+      appState.playbackRate = Math.max(0.5, Math.min(2.0, Math.round(st.playbackRate * 100) / 100));
+    }
+    if (typeof st.pitchMode === 'boolean') appState.pitchMode = st.pitchMode;
   }
 
   function scheduleServerSync() {
@@ -208,6 +216,8 @@
             playlists: appState.playlists,
             taste: appState.taste,
             lyricSync: appState.lyricSync,
+            playbackRate: appState.playbackRate,
+            pitchMode: appState.pitchMode,
           }),
         });
       } catch (_) {}
@@ -324,6 +334,34 @@
     });
   }
 
+  function applyPlaybackRate() {
+    const rate = Math.max(0.5, Math.min(2.0, Math.round((Number(appState.playbackRate) || 1) * 100) / 100));
+    appState.playbackRate = rate;
+    const preserve = !appState.pitchMode;
+    try {
+      audioEl.defaultPlaybackRate = rate;
+      audioEl.playbackRate = rate;
+      if ('preservesPitch' in audioEl) audioEl.preservesPitch = preserve;
+      if ('mozPreservesPitch' in audioEl) audioEl.mozPreservesPitch = preserve;
+      if ('webkitPreservesPitch' in audioEl) audioEl.webkitPreservesPitch = preserve;
+    } catch (_) {}
+
+    const badge = $('speedToggleBtn');
+    const strip = $('speedControlStrip');
+    if (badge) {
+      badge.textContent = `⚡ ${rate.toFixed(2)}×`;
+      badge.classList.toggle('active', rate !== 1.0 || appState.pitchMode || (strip && !strip.classList.contains('hidden')));
+    }
+    document.querySelectorAll('.speed-chip[data-rate]').forEach((chip) => {
+      chip.classList.toggle('active', Math.abs(Number(chip.dataset.rate) - rate) < 0.02);
+    });
+    const pitchBtn = $('pitchShiftBtn');
+    if (pitchBtn) {
+      pitchBtn.classList.toggle('active', appState.pitchMode);
+      pitchBtn.textContent = appState.pitchMode ? 'Тон: Вкл' : 'Тон';
+    }
+  }
+
   // --------------------------------------------------------------------------
   // Telegram Auth & Profile
   // --------------------------------------------------------------------------
@@ -356,6 +394,7 @@
       applyServerState(cached);
       applyThemeAndGlass();
       applyEqUi();
+      applyPlaybackRate();
     }
 
     try {
@@ -370,6 +409,7 @@
       if (data.state) applyServerState(data.state);
       applyThemeAndGlass();
       applyEqUi();
+      applyPlaybackRate();
       renderProfileCard();
       renderFavorites();
       renderPlaylists();
@@ -626,7 +666,12 @@
       });
       const data = await res.json();
       appState.waveTracks = Array.isArray(data.tracks) ? data.tracks : [];
-      appState.featuredTracks = appState.waveTracks.slice(0, 12);
+      appState.featuredTracks = appState.waveTracks.slice(0, 24);
+      const waveBadge = $('waveCountBadge');
+      if (waveBadge) {
+        waveBadge.textContent = `${appState.waveTracks.length} треков`;
+        waveBadge.classList.toggle('hidden', appState.waveTracks.length === 0);
+      }
       $('waveReasonText').textContent = data.reasonText || 'Подборка по вашим вкусам';
       renderFeaturedRow();
       if (showFeedback) showToast(`Умная волна обновлена: ${appState.waveTracks.length} треков`);
@@ -1225,7 +1270,9 @@
       }
 
       ensureWebAudioEq();
+      applyPlaybackRate();
       await audioEl.play();
+      applyPlaybackRate();
       appState.isPlaying = true;
       updatePlayPauseButtons();
       recordTaste(track, 2.0);
@@ -1270,9 +1317,11 @@
 
   audioEl.addEventListener('play', () => {
     appState.isPlaying = true;
+    applyPlaybackRate();
     updatePlayPauseButtons();
     updateLyricsRafLoop();
   });
+  audioEl.addEventListener('loadedmetadata', applyPlaybackRate);
   audioEl.addEventListener('pause', () => {
     appState.isPlaying = false;
     updatePlayPauseButtons();
@@ -1727,6 +1776,33 @@
     showToast(appState.repeatOne ? 'Повтор одного трека включён' : 'Повтор одного трека выключен');
   });
 
+  $('speedControlStrip').addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+  $('speedToggleBtn').addEventListener('click', () => {
+    $('speedControlStrip').classList.toggle('hidden');
+    applyPlaybackRate();
+  });
+  document.querySelectorAll('.speed-chip[data-rate]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      appState.playbackRate = Number(chip.dataset.rate) || 1.0;
+      applyPlaybackRate();
+      scheduleServerSync();
+    });
+  });
+  document.querySelectorAll('.speed-chip[data-speed-step]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const step = Number(chip.dataset.speedStep) || 0;
+      appState.playbackRate = Math.max(0.5, Math.min(2.0, Math.round((appState.playbackRate + step) * 100) / 100));
+      applyPlaybackRate();
+      scheduleServerSync();
+    });
+  });
+  $('pitchShiftBtn').addEventListener('click', () => {
+    appState.pitchMode = !appState.pitchMode;
+    applyPlaybackRate();
+    scheduleServerSync();
+    showToast(appState.pitchMode ? 'Режим тона (Nightcore / Slowed) включён' : 'Обычный тон голоса');
+  });
+
   $('abLoopBtn').addEventListener('click', () => {
     const cur = audioEl.currentTime || 0;
     if (appState.abLoop.a === null) {
@@ -1762,6 +1838,7 @@
   async function boot() {
     applyThemeAndGlass();
     applyEqUi();
+    applyPlaybackRate();
     await initTelegramSession();
     loadRecommendations(false);
     searchTracks('Top Hits 2025');

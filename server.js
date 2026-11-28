@@ -91,7 +91,9 @@ function defaultUserState() {
     favorites: [],
     playlists: [],
     taste: { artists: {}, genres: {}, tokens: {}, skipped: [] },
-    lyricSync: {}
+    lyricSync: {},
+    playbackRate: 1.0,
+    pitchMode: false
   };
 }
 
@@ -479,12 +481,13 @@ async function buildRecommendations(userState) {
   const seeds = [...favs, ...(userState.playlists || []).flatMap((p) => p.tracks || [])].filter((t) => !t.isLocal);
   if (seeds.length === 0) {
     const starter = await Promise.all([
-      searchSoundCloud('Dark Phonk', 8).catch(() => []),
-      searchSoundCloud('Synthwave Electronic', 8).catch(() => []),
-      searchSoundCloud('Melodic Rap', 8).catch(() => [])
+      searchSoundCloud('Dark Phonk', 14).catch(() => []),
+      searchSoundCloud('Synthwave Electronic', 14).catch(() => []),
+      searchSoundCloud('Melodic Rap', 14).catch(() => []),
+      searchSoundCloud('Deep House', 14).catch(() => [])
     ]);
     return {
-      tracks: starter.flat().sort(() => Math.random() - 0.5).slice(0, 16),
+      tracks: starter.flat().sort(() => Math.random() - 0.5).slice(0, 32),
       reasonText: 'Стартовая волна • Добавь треки в избранное для точного подбора'
     };
   }
@@ -493,14 +496,14 @@ async function buildRecommendations(userState) {
     .filter((s) => String(s.id).startsWith('sc_'))
     .map((s) => s.id.slice(3))
     .filter(Boolean)
-    .slice(0, 3);
+    .slice(0, 5);
 
   const favIds = new Set(favs.map((f) => f.id));
   const skippedIds = new Set(userState.taste?.skipped || []);
 
   const relatedBatches = await Promise.all(
     scIds.map((id) =>
-      fetchSoundCloudJson((cid) => `https://api-v2.soundcloud.com/tracks/${id}/related?client_id=${cid}&limit=12`)
+      fetchSoundCloudJson((cid) => `https://api-v2.soundcloud.com/tracks/${id}/related?client_id=${cid}&limit=18`)
         .then((j) => (j.collection || []).map(parseSoundCloudTrack).filter(Boolean))
         .catch(() => [])
     )
@@ -508,12 +511,18 @@ async function buildRecommendations(userState) {
 
   const topArtists = Object.entries(userState.taste?.artists || {})
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 2)
+    .slice(0, 3)
     .map(([a]) => a);
 
-  const artistBatches = await Promise.all(
-    (topArtists.length ? topArtists : [seeds[0].artist]).slice(0, 2).map((q) => searchSoundCloud(q, 10).catch(() => []))
-  );
+  const topGenres = Object.entries(userState.taste?.genres || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([g]) => g);
+
+  const artistBatches = await Promise.all([
+    ...(topArtists.length ? topArtists : [seeds[0].artist]).slice(0, 3).map((q) => searchSoundCloud(q, 15).catch(() => [])),
+    ...topGenres.map((g) => searchSoundCloud(g, 12).catch(() => []))
+  ]);
 
   const candidates = [...relatedBatches.flat(), ...artistBatches.flat()]
     .filter((t) => !favIds.has(t.id) && !skippedIds.has(t.id));
@@ -528,7 +537,7 @@ async function buildRecommendations(userState) {
   }
 
   return {
-    tracks: unique.sort(() => Math.random() - 0.5).slice(0, 18),
+    tracks: unique.sort(() => Math.random() - 0.5).slice(0, 36),
     reasonText: topArtists.length > 0
       ? `На основе вкуса: ${topArtists.join(', ')}`
       : `Похожее на ${seeds[0].artist}`
@@ -783,7 +792,11 @@ app.post('/api/user/state', (req, res) => {
     favorites: Array.isArray(b.favorites) ? b.favorites.slice(0, 400) : cur.favorites,
     playlists: Array.isArray(b.playlists) ? b.playlists.slice(0, 80) : cur.playlists,
     taste: b.taste || cur.taste,
-    lyricSync: b.lyricSync || cur.lyricSync
+    lyricSync: b.lyricSync || cur.lyricSync,
+    playbackRate: typeof b.playbackRate === 'number'
+      ? Math.max(0.5, Math.min(2.0, Math.round(b.playbackRate * 100) / 100))
+      : cur.playbackRate,
+    pitchMode: typeof b.pitchMode === 'boolean' ? b.pitchMode : cur.pitchMode
   };
   saveUserData(userId, next);
   res.json({ ok: true, verified: Boolean(verifiedUser), state: next });

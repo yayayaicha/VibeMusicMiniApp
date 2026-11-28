@@ -353,41 +353,45 @@ body:not(.glass-enabled) .modal-card {
   color: #fff;
 }
 
-/* Smart Personalized Wave Banner */
+/* Smart Personalized Wave Banner (Hero Size) */
 .smart-wave-banner {
   position: relative;
   overflow: hidden;
-  border-radius: 20px;
-  border: 1px solid var(--border-accent);
-  padding: 14px 16px;
-  margin-bottom: 16px;
+  border-radius: 24px;
+  border: 1.5px solid var(--border-accent);
+  padding: 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--primary) 16%, transparent);
 }
 .smart-wave-glow {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 85% 20%, color-mix(in srgb, var(--primary) 28%, transparent), transparent 65%);
+  background: radial-gradient(circle at 85% 18%, color-mix(in srgb, var(--primary) 36%, transparent), transparent 64%),
+              radial-gradient(circle at 12% 90%, color-mix(in srgb, var(--primary-deep) 24%, transparent), transparent 60%);
   pointer-events: none;
 }
 .smart-wave-head {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 13px;
+  margin-bottom: 14px;
 }
 .smart-wave-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
   background: var(--shimmer);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 19px;
+  font-size: 22px;
   flex-shrink: 0;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 38%, transparent);
 }
 .smart-wave-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -395,48 +399,57 @@ body:not(.glass-enabled) .modal-card {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.06em;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
   color: var(--primary-light);
 }
-.smart-wave-copy h3 {
-  font-size: 16px;
+.wave-count-badge {
+  font-size: 10px;
   font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  color: #fff;
+}
+.smart-wave-copy h3 {
+  font-size: 18px;
+  font-weight: 800;
 }
 .smart-wave-copy p {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-muted);
-  margin-top: 3px;
-  line-height: 1.35;
+  margin-top: 4px;
+  line-height: 1.4;
 }
 .smart-wave-actions {
   position: relative;
   display: flex;
-  gap: 8px;
+  gap: 10px;
 }
 .btn-wave-play {
   flex: 1;
-  height: 40px;
-  border-radius: 13px;
+  height: 46px;
+  border-radius: 15px;
   border: none;
   background: var(--shimmer);
   background-size: 180% 180%;
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   cursor: pointer;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--primary) 35%, transparent);
 }
 .btn-wave-refresh {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -487,11 +500,11 @@ body:not(.glass-enabled) .modal-card {
 }
 .featured-row::-webkit-scrollbar { display: none; }
 .featured-card {
-  width: 132px;
+  width: 158px;
   flex-shrink: 0;
-  border-radius: 16px;
+  border-radius: 18px;
   border: 1px solid var(--border);
-  padding: 8px;
+  padding: 9px;
   cursor: pointer;
   transition: transform 0.16s ease, border-color 0.2s ease;
 }
@@ -503,12 +516,12 @@ body:not(.glass-enabled) .modal-card {
 }
 .featured-art-wrap {
   position: relative;
-  width: 114px;
-  height: 114px;
-  border-radius: 11px;
+  width: 140px;
+  height: 140px;
+  border-radius: 13px;
   overflow: hidden;
   background: var(--surface-hover);
-  margin-bottom: 8px;
+  margin-bottom: 9px;
 }
 .featured-art-wrap img {
   width: 100%;
@@ -1690,17 +1703,55 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   gap: 6px;
   margin-top: 5px;
 }
-.format-badge, .ab-badge {
+.format-badge, .ab-badge, .speed-badge-btn {
   font-size: 10px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   color: var(--primary-light);
 }
+.speed-badge-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+.speed-badge-btn.active {
+  background: color-mix(in srgb, var(--primary) 40%, transparent);
+  border-color: var(--primary-light);
+  color: #fff;
+}
 .ab-badge {
   background: color-mix(in srgb, var(--primary) 30%, transparent);
   color: #fff;
+}
+.speed-control-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.speed-control-strip::-webkit-scrollbar { display: none; }
+.speed-chip {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.speed-chip.active {
+  background: var(--primary);
+  border-color: var(--primary-light);
+  color: #fff;
+}
+.speed-chip.pitch-chip.active {
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
 }
 
 .seek-section {

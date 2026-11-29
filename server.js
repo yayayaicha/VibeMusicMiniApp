@@ -567,25 +567,30 @@ function cleanLyricsQuery(rawTitle, rawArtist) {
     : /slowed|slow\s*down|daycore|замедлен/i.test(combined) ? -1 : 0;
 
   let title = String(rawTitle || '')
-    .replace(/\([^)]*(?:official|audio|video|lyric|clip|remix|slowed|sped\s*-?\s*up|speed\s*-?\s*up|nightcore|reverb|prod\.?|explicit|clean|спидап|ускорен|замедлен)[^)]*\)/gi, ' ')
+    .replace(/#\S+/g, ' ')
+    .replace(/\([^)]*(?:official|audio|video|lyric|clip|remix|slowed|sped\s*-?\s*up|speed\s*-?\s*up|nightcore|reverb|prod\.?|explicit|clean|bonus|deluxe|remaster|live|acoustic|feat\.?|ft\.?|featuring|with|при\s+уч\.?|спидап|ускорен|замедлен)[^)]*\)/gi, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\s+(?:feat\.?|ft\.?|prod\.?\s*by)\s+.+$/i, '')
+    .replace(/【[^】]*】/g, ' ')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring|при\s+уч\.?|prod\.?\s*by)\s+.+$/i, '')
+    .replace(/[|•~★☆♥♡⚡✨🔥💀🎧🎵🎶]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  let artistsRaw = String(rawArtist || '').replace(/\s+(?:feat\.?|ft\.?)\s+/gi, ', ').trim();
-  const dashSplit = title.split(/\s+[–—-]\s+/);
-  if (dashSplit.length === 2 && dashSplit[0].length >= 2 && dashSplit[1].length >= 2) {
+  let artistsRaw = String(rawArtist || '').replace(/\s+(?:feat\.?|ft\.?|featuring|при\s+уч\.?)\s+/gi, ', ').trim();
+  const dashSplit = title.split(/\s*[–—]\s*|\s+-\s+/);
+  if (dashSplit.length >= 2 && dashSplit[0].length >= 2 && dashSplit[1].length >= 2) {
     artistsRaw = dashSplit[0].trim();
-    title = dashSplit[1].trim();
+    title = dashSplit.slice(1).join(' - ').trim();
   }
-  const artists = artistsRaw.split(/\s*(?:,|&|\/|\+)\s*/).map((s) => s.trim()).filter((s) => s.length >= 2);
+  const junkArtistRe = /(?:sped\s*-?\s*up|speed\s*-?\s*up|nightcore|slowed|reverb|archive|reupload|songs?\s*hub|user\d{4,}|unknown|^soundcloud$|^spotify$|^трек$)/i;
+  const artists = artistsRaw.split(/\s*(?:,|&|;|\/|\+)\s*/).map((s) => s.trim()).filter((s) => s.length >= 2 && !junkArtistRe.test(s));
   return { artist: artists[0] || '', artists, title: title || rawTitle, tempoMode, explicitSpeed };
 }
 
 function parseLrcWithWords(lrcText, refDurationMs) {
-  const timeRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
-  const wordRegex = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]+)/g;
+  const timeRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?\]/g;
+  const wordRegex = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?>([^<]+)/g;
+  const creditRe = /^(?:作词|作曲|编曲|混音|母带|lyrics\s*by|written\s*by|produced\s*by)\s*[:：]/i;
   const rows = [];
   for (const line of String(lrcText || '').split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -595,12 +600,12 @@ function parseLrcWithWords(lrcText, refDurationMs) {
     const last = matches[matches.length - 1];
     const rawContent = trimmed.slice(last.index + last[0].length).trim();
     const clean = rawContent.replace(wordRegex, '$4').replace(/\s+/g, ' ').trim();
-    if (!clean) continue;
+    if (!clean || creditRe.test(clean)) continue;
     for (const m of matches) {
       const min = Number(m[1] || 0);
       const sec = Number(m[2] || 0);
-      const fr = m[3] || '';
-      const ms = fr.length === 1 ? Number(fr) * 100 : fr.length === 2 ? Number(fr) * 10 : Number(fr || 0);
+      const fr = String(m[3] || '').slice(0, 3).padEnd(3, '0');
+      const ms = Number(fr || 0);
       rows.push({ timeMs: (min * 60 + sec) * 1000 + ms, rawContent, text: clean });
     }
   }
@@ -618,83 +623,149 @@ function parseLrcWithWords(lrcText, refDurationMs) {
   });
 }
 
+async function resolveCanonicalCatalogMeta(artist, title, durationMs = 0) {
+  const q = `${artist} ${title}`.trim() || title;
+  if (!q) return null;
+  try {
+    const dr = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=4`, { headers: { 'User-Agent': UA } });
+    if (dr.ok) {
+      const dj = await dr.json();
+      const first = (dj.data || []).find((x) => x.title && x.artist?.name);
+      if (first) return { artist: first.artist.name, title: first.title_short || first.title, durationMs: Number(first.duration || 0) * 1000 };
+    }
+  } catch {}
+  try {
+    const ir = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=3`, { headers: { 'User-Agent': UA } });
+    if (ir.ok) {
+      const ij = await ir.json();
+      const first = (ij.results || [])[0];
+      if (first?.trackName && first?.artistName) {
+        return { artist: first.artistName, title: first.trackName, durationMs: Number(first.trackTimeMillis || 0) };
+      }
+    }
+  } catch {}
+  return null;
+}
+
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}`;
+  const key = `v2|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
-  const urls = [];
-  if (parsed.artist && parsed.title) {
-    urls.push(`https://lrclib.net/api/search?track_name=${encodeURIComponent(parsed.title)}&artist_name=${encodeURIComponent(parsed.artist)}`);
-    urls.push(`https://lrclib.net/api/search?q=${encodeURIComponent(`${parsed.artist} ${parsed.title}`)}`);
-  }
-  if (parsed.artists[1]) {
-    urls.push(`https://lrclib.net/api/search?q=${encodeURIComponent(`${parsed.artists[1]} ${parsed.title}`)}`);
-  }
-  if (parsed.title) {
-    urls.push(`https://lrclib.net/api/search?track_name=${encodeURIComponent(parsed.title)}`);
-    urls.push(`https://lrclib.net/api/search?q=${encodeURIComponent(normalizeYo(parsed.title))}`);
-  }
+  const buildUrls = (p) => {
+    const list = [];
+    if (p.artist && p.title) {
+      list.push(`https://lrclib.net/api/search?track_name=${encodeURIComponent(p.title)}&artist_name=${encodeURIComponent(p.artist)}`);
+      list.push(`https://lrclib.net/api/search?q=${encodeURIComponent(`${p.artist} ${p.title}`)}`);
+    }
+    if (p.artists[1]) list.push(`https://lrclib.net/api/search?q=${encodeURIComponent(`${p.artists[1]} ${p.title}`)}`);
+    if (p.title) {
+      list.push(`https://lrclib.net/api/search?track_name=${encodeURIComponent(p.title)}`);
+      list.push(`https://lrclib.net/api/search?q=${encodeURIComponent(normalizeYo(p.title))}`);
+    }
+    return [...new Set(list)];
+  };
 
   let bestSynced = null;
   let bestScore = -999;
   let plainFallback = null;
 
-  for (const url of [...new Set(urls)]) {
-    try {
-      const r = await fetch(url, { headers: { 'User-Agent': 'VibeMusicMiniApp/1.0' } });
-      if (!r.ok) continue;
-      const arr = await r.json();
-      if (!Array.isArray(arr)) continue;
-      for (const item of arr) {
-        const cTitle = normalizeMatch(item.trackName || '');
-        const cArt = normalizeMatch(item.artistName || '');
-        const qTitle = normalizeMatch(parsed.title);
-        const matchesArt = parsed.artists.some((a) => cArt.includes(normalizeMatch(a)));
-        if (!cTitle.includes(qTitle) && !qTitle.includes(cTitle) && !matchesArt) continue;
+  const scanLrclib = async (urls, p) => {
+    const qTitle = normalizeMatch(p.title);
+    for (const url of urls) {
+      try {
+        const r = await fetch(url, { headers: { 'User-Agent': 'VibeMusicMiniApp/2.0' } });
+        if (!r.ok) continue;
+        const arr = await r.json();
+        if (!Array.isArray(arr)) continue;
+        for (const item of arr) {
+          const rawTrackName = String(item.trackName || '');
+          const cleanTrackPart = rawTrackName.split(/\s+[–—-]\s+/)[1] || rawTrackName;
+          const cTitle = normalizeMatch(cleanTrackPart);
+          const cArt = normalizeMatch(item.artistName || '');
+          const matchesArt = p.artists.some((a) => {
+            const na = normalizeMatch(a);
+            return na.length >= 2 && (cArt.includes(na) || na.includes(cArt));
+          });
+          if (!cTitle.includes(qTitle) && !qTitle.includes(cTitle) && !matchesArt) continue;
 
-        let sc = matchesArt ? 70 : 10;
-        if (cTitle === qTitle) sc += 60;
-        else if (cTitle.includes(qTitle)) sc += 30;
-        const cDur = Number(item.duration || 0) * 1000;
-        if (durationMs > 15000 && cDur > 15000) {
-          const ratio = cDur / durationMs;
-          const diff = Math.abs(cDur - durationMs) / 1000;
-          if (parsed.tempoMode > 0 && ratio >= 1.07 && ratio <= 1.65) sc += 120;
-          else if (parsed.tempoMode < 0 && ratio >= 0.60 && ratio <= 0.94) sc += 120;
-          else sc += diff <= 4 ? 120 : diff <= 15 ? 40 : -35;
-        }
-
-        if (item.syncedLyrics && sc > bestScore) {
-          const lines = parseLrcWithWords(item.syncedLyrics, cDur || durationMs);
-          if (lines.length > 0) {
-            bestScore = sc;
-            let detectedSpeed = 1.0;
-            if (durationMs > 15000 && cDur > 15000) {
-              const ratio = cDur / durationMs;
-              if (parsed.tempoMode > 0 && ratio >= 1.05 && ratio <= 1.75) detectedSpeed = Number(ratio.toFixed(2));
-              else if (parsed.tempoMode < 0 && ratio >= 0.55 && ratio <= 0.95) detectedSpeed = Number(ratio.toFixed(2));
-              else if (ratio >= 1.12 && ratio <= 1.70) detectedSpeed = Number(ratio.toFixed(2));
-            }
-            bestSynced = { synced: true, lines, detectedSpeed, originalDurationMs: cDur, source: 'LRCLIB' };
+          let sc = matchesArt ? 75 : (p.artists.length ? -20 : 15);
+          if (cTitle === qTitle) sc += 75;
+          else if (cTitle.includes(qTitle) || qTitle.includes(cTitle)) sc += 38;
+          const cDur = Number(item.duration || 0) * 1000;
+          if (durationMs > 15000 && cDur > 15000) {
+            const ratio = cDur / durationMs;
+            const diff = Math.abs(cDur - durationMs) / 1000;
+            if (p.tempoMode > 0 && ratio >= 1.07 && ratio <= 1.65) sc += 140;
+            else if (p.tempoMode < 0 && ratio >= 0.60 && ratio <= 0.94) sc += 140;
+            else sc += diff <= 3 ? 200 : diff <= 6 ? 140 : diff <= 15 ? 45 : -110;
           }
-        } else if (!plainFallback && item.plainLyrics) {
-          const lines = String(item.plainLyrics).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-            .map((text) => ({ timeMs: -1, endMs: -1, text, words: [] }));
-          if (lines.length > 2) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'LRCLIB' };
+
+          if (item.syncedLyrics && sc > bestScore) {
+            const lines = parseLrcWithWords(item.syncedLyrics, cDur || durationMs);
+            if (lines.length >= 3) {
+              bestScore = sc;
+              let detectedSpeed = 1.0;
+              if (durationMs > 15000 && cDur > 15000) {
+                const ratio = cDur / durationMs;
+                const lastT = lines[lines.length - 1]?.timeMs || 0;
+                if (p.tempoMode > 0 && ratio >= 1.05 && ratio <= 1.78) detectedSpeed = Number(ratio.toFixed(2));
+                else if (p.tempoMode < 0 && ratio >= 0.55 && ratio <= 0.95) detectedSpeed = Number(ratio.toFixed(2));
+                else if (p.explicitSpeed) detectedSpeed = p.explicitSpeed;
+                else if (ratio >= 1.18 && ratio <= 1.55 && lastT > durationMs + 9000) detectedSpeed = Number(ratio.toFixed(2));
+              }
+              bestSynced = { synced: true, lines, detectedSpeed, originalDurationMs: cDur, source: 'LRCLIB' };
+            }
+          } else if (!plainFallback && item.plainLyrics) {
+            const lines = String(item.plainLyrics).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+              .map((text) => ({ timeMs: -1, endMs: -1, text, words: [] }));
+            if (lines.length >= 3) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'LRCLIB' };
+          }
         }
-      }
-      if (bestSynced && bestScore >= 165) break;
-    } catch {}
+        if (bestSynced && bestScore >= 240) break;
+      } catch {}
+    }
+  };
+
+  await scanLrclib(buildUrls(parsed), parsed);
+
+  let canonical = null;
+  if (!bestSynced || bestScore < 130) {
+    canonical = await resolveCanonicalCatalogMeta(parsed.artist, parsed.title, durationMs);
+    if (canonical) {
+      const cp = cleanLyricsQuery(canonical.title, canonical.artist);
+      await scanLrclib(buildUrls(cp), cp);
+    }
   }
 
-  // Fallback to NetEase synced .lrc
+  // Fallback to Lyrics.ovh
+  if (!bestSynced && !plainFallback) {
+    const artForOvh = canonical?.artist || parsed.artist;
+    const titleForOvh = canonical?.title || parsed.title;
+    if (artForOvh && titleForOvh) {
+      try {
+        const or = await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(artForOvh)}/${encodeURIComponent(titleForOvh)}`);
+        if (or.ok) {
+          const oj = await or.json();
+          const lines = String(oj.lyrics || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+            .map((text) => ({ timeMs: -1, endMs: -1, text, words: [] }));
+          if (lines.length >= 3) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'Lyrics.ovh' };
+        }
+      } catch {}
+    }
+  }
+
+  // Short-timeout fallback to NetEase synced .lrc
   if (!bestSynced) {
     try {
-      const q = encodeURIComponent(`${parsed.artist} ${parsed.title}`.trim());
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 2200);
+      const q = encodeURIComponent(`${canonical?.artist || parsed.artist} ${canonical?.title || parsed.title}`.trim());
       const nr = await fetch(`https://music.163.com/api/search/get/web?s=${q}&type=1&offset=0&limit=3`, {
-        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' }
+        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' },
+        signal: ctrl.signal
       });
+      clearTimeout(tm);
       if (nr.ok) {
         const nj = await nr.json();
         const song = nj?.result?.songs?.[0];
@@ -706,7 +777,7 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
             const lj = await lr.json();
             const rawLrc = lj?.lrc?.lyric || '';
             const lines = parseLrcWithWords(rawLrc, Number(song.duration || durationMs));
-            if (lines.length > 0) {
+            if (lines.length >= 3) {
               bestSynced = { synced: true, lines, detectedSpeed: 1.0, originalDurationMs: Number(song.duration || 0), source: 'NetEase' };
             }
           }

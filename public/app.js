@@ -1330,8 +1330,20 @@
   audioEl.addEventListener('ended', () => playNext(true));
 
   let isSeeking = false;
+  function getEffectiveDurationSec() {
+    const metaSec = appState.currentTrack && appState.currentTrack.durationMs > 5000
+      ? appState.currentTrack.durationMs / 1000
+      : 0;
+    const elDur = audioEl.duration;
+    if (Number.isFinite(elDur) && elDur > 5) {
+      if (metaSec > 15 && Math.abs(elDur - metaSec) <= 6) return metaSec;
+      return elDur;
+    }
+    return metaSec;
+  }
+
   audioEl.addEventListener('timeupdate', () => {
-    const dur = audioEl.duration;
+    const dur = getEffectiveDurationSec();
     const cur = audioEl.currentTime;
 
     // Enforce A-B Loop
@@ -1342,9 +1354,9 @@
 
     if (Number.isFinite(dur) && dur > 0) {
       if (!isSeeking) {
-        $('seekSlider').value = String(Math.round((cur / dur) * 1000));
+        $('seekSlider').value = String(Math.round(Math.min(1000, (cur / dur) * 1000)));
       }
-      $('miniProgressFill').style.width = `${(cur / dur) * 100}%`;
+      $('miniProgressFill').style.width = `${Math.min(100, (cur / dur) * 100)}%`;
       $('timeElapsed').textContent = formatTime(cur);
       $('timeRemaining').textContent = `-${formatTime(Math.max(0, dur - cur))}`;
     } else {
@@ -1355,7 +1367,7 @@
 
   $('seekSlider').addEventListener('input', () => {
     isSeeking = true;
-    const dur = audioEl.duration;
+    const dur = getEffectiveDurationSec();
     if (Number.isFinite(dur) && dur > 0) {
       const target = ($('seekSlider').value / 1000) * dur;
       $('timeElapsed').textContent = formatTime(target);
@@ -1363,9 +1375,9 @@
     }
   });
   $('seekSlider').addEventListener('change', () => {
-    const dur = audioEl.duration;
+    const dur = getEffectiveDurationSec();
     if (Number.isFinite(dur) && dur > 0) {
-      audioEl.currentTime = ($('seekSlider').value / 1000) * dur;
+      audioEl.currentTime = Math.min(dur - 0.5, ($('seekSlider').value / 1000) * dur);
     }
     isSeeking = false;
     syncLyricsFrame();

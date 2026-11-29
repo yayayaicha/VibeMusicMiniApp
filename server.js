@@ -1192,7 +1192,7 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
     looksLikeCollabArtistJs(bestCandArtistHint) ||
     (canonical && looksLikeCollabArtistJs(canonical.artist));
   if (isDuetTrack && finalRes.lines.length >= 6 && finalRes.lines.every((l) => !l.speakerSide)) {
-    const attributed = (await enrichDuetSidesFromGeniusJs(finalRes.lines, parsed, canonical))
+    const attributed = (await enrichDuetSidesWithGeniusJs(finalRes.lines, parsed, canonical))
       || estimateDuetSidesFromStructureJs(finalRes.lines, bestPlainHint);
     if (attributed) finalRes = { ...finalRes, lines: attributed };
   }

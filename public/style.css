@@ -1635,33 +1635,69 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   font-weight: 700;
   line-height: 1.42;
   color: rgba(255, 255, 255, 0.34);
-  transition: transform 0.24s ease, color 0.24s ease, opacity 0.24s ease;
+  transition: transform 0.24s ease, color 0.24s ease, opacity 0.24s ease, filter 0.24s ease;
   cursor: pointer;
+}
+.lyric-line.upcoming.no-words {
+  color: rgba(255, 255, 255, 0.34);
+  filter: blur(2px);
 }
 .lyric-line.active {
   color: #fff;
+  filter: none;
   transform: scale(1.015);
 }
 .lyric-line.past {
-  color: rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.38);
+  filter: none;
 }
 .lyric-word {
   position: relative;
   display: inline-block;
   margin-right: 0.26em;
-  color: rgba(255, 255, 255, 0.32);
+  vertical-align: baseline;
 }
-.lyric-word.done {
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 0 12px color-mix(in srgb, var(--primary-light) 35%, transparent);
+.lyric-word .lw-blur {
+  display: inline-block;
+  color: rgba(255, 255, 255, 0.34);
+  filter: blur(2.1px);
+  transition: opacity 0.16s ease;
 }
-.lyric-word.active {
-  --fill-pct: 0%;
-  background: linear-gradient(90deg, #ffffff 0%, #ffffff var(--fill-pct), rgba(255, 255, 255, 0.32) var(--fill-pct), rgba(255, 255, 255, 0.32) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--primary-light) 45%, transparent));
+.lyric-word .lw-sharp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  color: #ffffff;
+  filter: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.lyric-word.active .lw-blur {
+  opacity: 1;
+  filter: blur(2.1px);
+  -webkit-mask-image: linear-gradient(180deg, transparent var(--p1, 0%), #000 var(--p2, 20%));
+  mask-image: linear-gradient(180deg, transparent var(--p1, 0%), #000 var(--p2, 20%));
+}
+.lyric-word.active .lw-sharp {
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(180deg, #000 var(--p1, 0%), transparent var(--p2, 20%));
+  mask-image: linear-gradient(180deg, #000 var(--p1, 0%), transparent var(--p2, 20%));
+}
+.lyric-word.done .lw-blur {
+  opacity: 0;
+}
+.lyric-word.done .lw-sharp {
+  opacity: 1;
+  filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: #ffffff;
+}
+.lyric-line.past .lyric-word.done .lw-sharp {
+  color: rgba(255, 255, 255, 0.38);
+  transition: color 0.24s ease;
 }
 
 /* Player Meta, Seek, Controls */

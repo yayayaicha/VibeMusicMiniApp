@@ -1451,11 +1451,23 @@
           line.words.forEach((w) => {
             const span = document.createElement('span');
             span.className = 'lyric-word';
-            span.textContent = w.text;
+            const blurSpan = document.createElement('span');
+            blurSpan.className = 'lw-blur';
+            blurSpan.textContent = w.text;
+            const sharpSpan = document.createElement('span');
+            sharpSpan.className = 'lw-sharp';
+            sharpSpan.setAttribute('aria-hidden', 'true');
+            sharpSpan.textContent = w.text;
+            span.appendChild(blurSpan);
+            span.appendChild(sharpSpan);
             p.appendChild(span);
           });
         } else {
+          if (data.synced) p.classList.add('no-words');
           p.textContent = line.text;
+        }
+        if (data.synced) {
+          p.classList.add('upcoming');
         }
         if (data.synced) {
           p.addEventListener('click', () => {
@@ -1493,12 +1505,17 @@
       appState.activeLineIndex = activeIdx;
       for (let i = 0; i < domLines.length; i++) {
         const el = domLines[i];
+        const isPast = activeIdx >= 0 && i < activeIdx;
+        const isUpcoming = activeIdx < 0 || i > activeIdx;
         el.classList.toggle('active', i === activeIdx);
-        el.classList.toggle('past', i < activeIdx);
+        el.classList.toggle('past', isPast);
+        el.classList.toggle('upcoming', isUpcoming);
         if (i !== activeIdx) {
           el.querySelectorAll('.lyric-word').forEach((w) => {
             w.classList.remove('active');
-            w.classList.toggle('done', i < activeIdx);
+            w.classList.toggle('done', isPast);
+            w.style.removeProperty('--p1');
+            w.style.removeProperty('--p2');
           });
         }
       }
@@ -1521,14 +1538,21 @@
         if (virtualMs >= wEnd) {
           span.classList.remove('active');
           span.classList.add('done');
+          span.style.removeProperty('--p1');
+          span.style.removeProperty('--p2');
         } else if (virtualMs >= wStart) {
           span.classList.remove('done');
           span.classList.add('active');
           const spanDur = Math.max(80, wEnd - wStart);
-          const pct = Math.max(0, Math.min(100, ((virtualMs - wStart) / spanDur) * 100));
-          span.style.setProperty('--fill-pct', `${pct.toFixed(1)}%`);
+          const progress = Math.max(0, Math.min(1, (virtualMs - wStart) / spanDur));
+          const p1 = Math.max(0, Math.min(98, progress * 118 - 18));
+          const p2 = Math.max(p1 + 2, Math.min(100, progress * 118 + 4));
+          span.style.setProperty('--p1', `${p1.toFixed(1)}%`);
+          span.style.setProperty('--p2', `${p2.toFixed(1)}%`);
         } else {
           span.classList.remove('active', 'done');
+          span.style.removeProperty('--p1');
+          span.style.removeProperty('--p2');
         }
       }
     }

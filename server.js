@@ -918,9 +918,121 @@ async function resolveCanonicalCatalogMeta(artist, title, durationMs = 0) {
   return null;
 }
 
+const FEAT_INLINE_RE = /\b(?:feat\.?|ft\.?|featuring|vs\.?|with|при\s+уч\.?)\b/i;
+const ARTIST_COLLAB_SEP_RE = /\s*(?:,|&|;|×|\s+x\s+|\s+и\s+)\s*/i;
+
+function looksLikeCollabArtistJs(str) {
+  if (!str) return false;
+  const cleaned = String(str).replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').trim();
+  if (FEAT_INLINE_RE.test(cleaned)) return true;
+  const junkRe = /(?:sped\s*-?\s*up|speed\s*-?\s*up|nightcore|slowed|reverb|archive|reupload|songs?\s*hub|user\d{4,}|unknown)/i;
+  const parts = cleaned.split(ARTIST_COLLAB_SEP_RE).map((s) => s.trim()).filter((s) => s.length >= 2 && !junkRe.test(s));
+  return new Set(parts.map((p) => p.toLowerCase())).size >= 2;
+}
+
+function estimateDuetSidesFromStructureJs(lines, plainHint) {
+  const n = lines.length;
+  if (n < 6) return null;
+  const sectionStart = new Array(n).fill(false);
+  sectionStart[0] = true;
+
+  if (plainHint) {
+    const stanzas = String(plainHint).split(/\r?\n\s*\r?\n+/)
+      .map((blk) => blk.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !BARE_BRACKET_RE.test(l)))
+      .filter((blk) => blk.length > 0);
+    if (stanzas.length >= 2) {
+      let lCursor = 0;
+      for (const blk of stanzas) {
+        const firstNorm = normalizeMatch(blk[0]);
+        if (firstNorm.length < 3) continue;
+        for (let li = lCursor; li < n; li++) {
+          const ln = normalizeMatch(lines[li].text);
+          if (ln === firstNorm || (ln.length >= 6 && firstNorm.length >= 6 && (ln.includes(firstNorm) || firstNorm.includes(ln)))) {
+            sectionStart[li] = true;
+            lCursor = li + 1;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  let linesSinceBoundary = 0;
+  for (let i = 0; i < n; i++) {
+    if (sectionStart[i]) {
+      linesSinceBoundary = 1;
+      continue;
+    }
+    const gapMs = (i > 0 && lines[i].timeMs > 0 && lines[i - 1].timeMs >= 0) ? (lines[i].timeMs - lines[i - 1].timeMs) : 0;
+    if ((gapMs >= 3800 && linesSinceBoundary >= 3) || gapMs >= 6200) {
+      sectionStart[i] = true;
+      linesSinceBoundary = 1;
+    } else {
+      linesSinceBoundary += 1;
+    }
+  }
+
+  const sections = [];
+  let sStart = 0;
+  for (let i = 1; i < n; i++) {
+    if (sectionStart[i] && i - sStart >= 2) {
+      sections.push([sStart, i]);
+      sStart = i;
+    }
+  }
+  sections.push([sStart, n]);
+
+  if (sections.length < 2) {
+    const mid = Math.max(3, Math.min(n - 3, Math.floor(n / 2)));
+    sections.length = 0;
+    sections.push([0, mid], [mid, n]);
+  }
+
+  const secLineSets = sections.map(([a, b]) => new Set(lines.slice(a, b).map((l) => normalizeMatch(l.text)).filter((s) => s.length >= 4)));
+  const secSide = new Array(sections.length).fill(0);
+  let nextSide = 0;
+  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+    if (sIdx === 0) {
+      secSide[0] = 0;
+      nextSide = 1;
+      continue;
+    }
+    const curSet = secLineSets[sIdx];
+    let matchedSide = -1;
+    if (curSet.size > 0) {
+      for (let pIdx = 0; pIdx < sIdx; pIdx++) {
+        const pSet = secLineSets[pIdx];
+        if (!pSet.size) continue;
+        const hits = [...curSet].filter((x) => pSet.has(x)).length;
+        if (hits / curSet.size >= 0.45) {
+          matchedSide = secSide[pIdx];
+          break;
+        }
+      }
+    }
+    if (matchedSide >= 0) {
+      secSide[sIdx] = matchedSide;
+    } else {
+      secSide[sIdx] = nextSide;
+      nextSide = 1 - nextSide;
+    }
+  }
+
+  if (!secSide.some((s) => s === 1) && sections.length >= 2) {
+    secSide[1] = 1;
+  }
+
+  const out = lines.map((l) => ({ ...l }));
+  sections.forEach(([a, b], sIdx) => {
+    const side = secSide[sIdx];
+    for (let i = a; i < b; i++) out[i].speakerSide = side;
+  });
+  return out.some((l) => l.speakerSide === 1) ? out : null;
+}
+
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `v3|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
+  const key = `v4|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const buildUrls = (p) => {
@@ -939,6 +1051,8 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
 
   let bestSynced = null;
   let bestScore = -999;
+  let bestPlainHint = '';
+  let bestCandArtistHint = '';
   let plainFallback = null;
 
   const scanLrclib = async (urls, p) => {
@@ -976,6 +1090,8 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
             const lines = parseLrcWithWords(item.syncedLyrics, cDur || durationMs);
             if (lines.length >= 3) {
               bestScore = sc;
+              bestPlainHint = item.plainLyrics || '';
+              bestCandArtistHint = item.artistName || '';
               let detectedSpeed = 1.0;
               if (durationMs > 15000 && cDur > 15000) {
                 const ratio = cDur / durationMs;
@@ -988,9 +1104,13 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
               bestSynced = { synced: true, lines, detectedSpeed, originalDurationMs: cDur, source: 'LRCLIB' };
             }
           } else if (!plainFallback && item.plainLyrics) {
-            const lines = String(item.plainLyrics).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-              .map((text) => ({ timeMs: -1, endMs: -1, text, words: [] }));
-            if (lines.length >= 3) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'LRCLIB' };
+            const lines = parsePlainLinesWithSpeakersJs(String(item.plainLyrics).split(/\r?\n/), parsed.artists)
+              .map((g) => ({ timeMs: -1, endMs: -1, text: g.text, words: [], speakerSide: g.speakerSide }));
+            if (lines.length >= 3) {
+              bestPlainHint = item.plainLyrics;
+              bestCandArtistHint = item.artistName || '';
+              plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'LRCLIB' };
+            }
           }
         }
         if (bestSynced && bestScore >= 240) break;
@@ -1066,9 +1186,14 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   }
 
   let finalRes = bestSynced || plainFallback || { synced: false, lines: [], detectedSpeed: 1.0, source: '' };
-  const isDuetTrack = parsed.artists.length >= 2 || DUET_INLINE_RE.test(rawTitle || '') || DUET_INLINE_RE.test(rawArtist || '') || (canonical && DUET_INLINE_RE.test(canonical.artist || ''));
-  if (finalRes.synced && isDuetTrack && finalRes.lines.every((l) => !l.speakerSide)) {
-    const attributed = await enrichDuetSidesWithGeniusJs(finalRes.lines, parsed, canonical);
+  const isDuetTrack = parsed.artists.length >= 2 ||
+    FEAT_INLINE_RE.test(rawTitle || '') ||
+    looksLikeCollabArtistJs(rawArtist) ||
+    looksLikeCollabArtistJs(bestCandArtistHint) ||
+    (canonical && looksLikeCollabArtistJs(canonical.artist));
+  if (isDuetTrack && finalRes.lines.length >= 6 && finalRes.lines.every((l) => !l.speakerSide)) {
+    const attributed = (await enrichDuetSidesFromGeniusJs(finalRes.lines, parsed, canonical))
+      || estimateDuetSidesFromStructureJs(finalRes.lines, bestPlainHint);
     if (attributed) finalRes = { ...finalRes, lines: attributed };
   }
   if (finalRes.lines.length > 0) lyricsCache.set(key, finalRes);

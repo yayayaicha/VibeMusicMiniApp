@@ -1635,8 +1635,16 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   font-weight: 700;
   line-height: 1.42;
   color: rgba(255, 255, 255, 0.34);
-  transition: transform 0.24s ease, color 0.24s ease, opacity 0.24s ease, filter 0.24s ease;
+  transition: color 0.24s ease, opacity 0.24s ease, filter 0.24s ease;
   cursor: pointer;
+}
+.lyrics-container.has-duet .lyric-line:not(.right) {
+  text-align: left;
+  padding-right: 42px;
+}
+.lyrics-container.has-duet .lyric-line.right {
+  text-align: right;
+  padding-left: 42px;
 }
 .lyric-line.upcoming.no-words {
   color: rgba(255, 255, 255, 0.34);
@@ -1645,7 +1653,7 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
 .lyric-line.active {
   color: #fff;
   filter: none;
-  transform: scale(1.015);
+  transform: none;
 }
 .lyric-line.past {
   color: rgba(255, 255, 255, 0.38);

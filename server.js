@@ -583,8 +583,277 @@ function cleanLyricsQuery(rawTitle, rawArtist) {
     title = dashSplit.slice(1).join(' - ').trim();
   }
   const junkArtistRe = /(?:sped\s*-?\s*up|speed\s*-?\s*up|nightcore|slowed|reverb|archive|reupload|songs?\s*hub|user\d{4,}|unknown|^soundcloud$|^spotify$|^трек$)/i;
-  const artists = artistsRaw.split(/\s*(?:,|&|;|\/|\+)\s*/).map((s) => s.trim()).filter((s) => s.length >= 2 && !junkArtistRe.test(s));
+  const artists = artistsRaw.split(/\s*(?:,|&|;|\/|\+|×|\s+x\s+)\s*/i).map((s) => s.trim()).filter((s) => s.length >= 2 && !junkArtistRe.test(s));
   return { artist: artists[0] || '', artists, title: title || rawTitle, tempoMode, explicitSpeed };
+}
+
+const VOICE_PREFIX_RE = /^(?:\[(v\d+|p\d+)\]|<(v\d+|p\d+)>|\((v\d+|p\d+)\)|(v\d+|p\d+)\s*[:：\-])\s*(.+)$/i;
+const GENIUS_SEC_RE = /^\[(куплет|припев|предприпев|бридж|интро|аутро|постприпев|переход|партия|вступление|концовка|сэмпл|интерлюдия|verse|chorus|pre-?chorus|post-?chorus|bridge|intro|outro|hook|refrain|part|interlude|skit|solo)[^:\]]*(?:[:—–-]\s*([^\]]+))?\]$/i;
+const BARE_BRACKET_RE = /^\[[^\]]{2,64}\]$/;
+const DUET_INLINE_RE = /\b(?:feat\.?|ft\.?|vs\.?|with|при\s+уч\.?)\b|[&×+,/]/i;
+
+function extractVoicePrefixJs(raw) {
+  const m = String(raw || '').match(VOICE_PREFIX_RE);
+  if (!m) return { tag: null, text: raw };
+  const tag = (m[1] || m[2] || m[3] || m[4] || '').toLowerCase() || null;
+  return { tag, text: (m[5] || '').trim() || raw };
+}
+
+function assignSpeakerSidesJs(speakers) {
+  const validUnique = [...new Set(speakers.filter(Boolean).map((s) => normalizeMatch(s)).filter(Boolean))];
+  if (validUnique.length < 2) return speakers.map(() => 0);
+  const soloMap = new Map();
+  let prevSide = 0;
+  let lastSpeaker = null;
+  return speakers.map((sp) => {
+    if (!sp) {
+      prevSide = 0;
+      return 0;
+    }
+    const isGroup = /[&+,/]/.test(sp) || /^(all|both|все|хор)$/i.test(sp.trim());
+    if (isGroup) {
+      prevSide = 0;
+      return 0;
+    }
+    const norm = normalizeMatch(sp);
+    let side = 0;
+    if (soloMap.has(norm)) {
+      side = soloMap.get(norm);
+    } else if (soloMap.size === 0) {
+      side = 0;
+      soloMap.set(norm, side);
+    } else if (soloMap.size === 1) {
+      side = 1;
+      soloMap.set(norm, side);
+    } else if (lastSpeaker && lastSpeaker !== norm) {
+      side = 1 - prevSide;
+      soloMap.set(norm, side);
+    } else {
+      side = 0;
+      soloMap.set(norm, side);
+    }
+    prevSide = side;
+    lastSpeaker = norm;
+    return side;
+  });
+}
+
+function parsePlainLinesWithSpeakersJs(rawLines, knownArtists = []) {
+  const sectionMem = new Map();
+  let currentSpeaker = null;
+  const collected = [];
+  const inlinePrefixRe = /^([A-Za-zА-Яа-яЁё0-9._\-\s]{2,26}):\s+(.{3,})$/;
+  const inlineCounts = new Map();
+  for (const l of rawLines) {
+    const m = l.trim().match(inlinePrefixRe);
+    if (m) {
+      const c = normalizeMatch(m[1]);
+      if (c.length >= 2) inlineCounts.set(c, (inlineCounts.get(c) || 0) + 1);
+    }
+  }
+  const normArtists = knownArtists.map((a) => normalizeMatch(a)).filter((a) => a.length >= 2);
+  for (const raw of rawLines) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const secM = trimmed.match(GENIUS_SEC_RE);
+    if (secM) {
+      const base = secM[1].toLowerCase().replace(/\s*\d+$/, '');
+      const sp = (secM[2] || '').trim();
+      if (sp) {
+        currentSpeaker = sp;
+        sectionMem.set(base, sp);
+      } else if (sectionMem.has(base)) {
+        currentSpeaker = sectionMem.get(base);
+      }
+      continue;
+    }
+    if (BARE_BRACKET_RE.test(trimmed)) continue;
+    const { tag, text: afterV } = extractVoicePrefixJs(trimmed);
+    if (tag) {
+      collected.push({ text: afterV, speaker: tag });
+      continue;
+    }
+    const inM = trimmed.match(inlinePrefixRe);
+    if (inM) {
+      const pRaw = inM[1].trim();
+      const pNorm = normalizeMatch(pRaw);
+      const isKnown = normArtists.some((a) => a === pNorm || pNorm.includes(a) || a.includes(pNorm));
+      const repeats = (inlineCounts.get(pNorm) || 0) >= 2 && inlineCounts.size >= 2;
+      if (isKnown || repeats) {
+        collected.push({ text: inM[2].trim(), speaker: pRaw });
+        continue;
+      }
+    }
+    collected.push({ text: trimmed, speaker: currentSpeaker });
+  }
+  const sides = assignSpeakerSidesJs(collected.map((c) => c.speaker));
+  return collected.map((c, i) => ({ text: c.text, speakerSide: sides[i] }));
+}
+
+function decodeHtmlEntitiesJs(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function extractBalancedGeniusContainersJs(html) {
+  const out = [];
+  const openRe = /<div[^>]*data-lyrics-container="true"[^>]*>/gi;
+  const divRe = /<(\/?)div\b[^>]*>/gi;
+  let m;
+  let searchFrom = 0;
+  while (searchFrom < html.length) {
+    openRe.lastIndex = searchFrom;
+    m = openRe.exec(html);
+    if (!m) break;
+    let depth = 1;
+    divRe.lastIndex = m.index + m[0].length;
+    let endPos = -1;
+    let tm;
+    while ((tm = divRe.exec(html))) {
+      if (tm[1] === '/') depth -= 1;
+      else depth += 1;
+      if (depth === 0) {
+        endPos = tm.index;
+        searchFrom = divRe.lastIndex;
+        break;
+      }
+    }
+    if (endPos > m.index + m[0].length) {
+      const inner = html.slice(m.index + m[0].length, endPos)
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, '');
+      out.push(decodeHtmlEntitiesJs(inner));
+    } else {
+      searchFrom = m.index + m[0].length;
+    }
+  }
+  return out;
+}
+
+async function fetchGeniusRawLinesJs(parsed, canonical) {
+  try {
+    const qArt = canonical?.artist || parsed.artist || '';
+    const qTitle = canonical?.title || parsed.title || '';
+    const queries = [...new Set([`${qArt} ${qTitle}`.trim(), qTitle.trim()].filter(Boolean))];
+    const qNorm = normalizeMatch(qTitle);
+    const qTokens = new Set(qNorm.split(' ').filter((w) => w.length >= 2));
+    let bestUrl = null;
+    let bestSc = 0;
+
+    for (const qStr of queries) {
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 2400);
+      try {
+        const sr = await fetch(`https://genius.com/api/search/multi?q=${encodeURIComponent(qStr)}`, {
+          headers: { 'User-Agent': UA },
+          signal: ctrl.signal
+        });
+        clearTimeout(tm);
+        if (!sr.ok) continue;
+        const sj = await sr.json();
+        const sections = sj?.response?.sections || [];
+        for (const sec of sections) {
+          if (sec.type !== 'song') continue;
+          for (const hit of sec.hits || []) {
+            const res = hit.result;
+            if (!res?.url?.startsWith('https://genius.com/')) continue;
+            const cNorm = normalizeMatch(res.title || '');
+            const cTokens = cNorm.split(' ').filter((w) => w.length >= 2);
+            const ov = qTokens.size ? [...qTokens].filter((t) => cTokens.some((ct) => ct === t || ct.includes(t))).length / qTokens.size : 0;
+            if (ov < 0.45 && !cNorm.includes(qNorm)) continue;
+            let sc = ov * 60 + (cNorm === qNorm ? 50 : 0);
+            const aNorm = normalizeMatch(res.artist_names || '');
+            if (parsed.artists.some((a) => aNorm.includes(normalizeMatch(a))) || (qArt && aNorm.includes(normalizeMatch(qArt)))) sc += 60;
+            if (sc > bestSc) {
+              bestSc = sc;
+              bestUrl = res.url;
+            }
+          }
+        }
+        if (bestUrl) break;
+      } catch {
+        clearTimeout(tm);
+      }
+    }
+    if (!bestUrl) return null;
+    const ctrl2 = new AbortController();
+    const tm2 = setTimeout(() => ctrl2.abort(), 2500);
+    const pr = await fetch(bestUrl, { headers: { 'User-Agent': UA }, signal: ctrl2.signal });
+    clearTimeout(tm2);
+    if (!pr.ok) return null;
+    const html = await pr.text();
+    const lines = extractBalancedGeniusContainersJs(html)
+      .join('\n')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('See ') && !/embed|contributors/i.test(l));
+    return lines.length >= 3 ? lines : null;
+  } catch {
+    return null;
+  }
+}
+
+async function enrichDuetSidesWithGeniusJs(lines, parsed, canonical) {
+  const rawGenius = await fetchGeniusRawLinesJs(parsed, canonical);
+  if (!rawGenius) return null;
+  const genAttributed = parsePlainLinesWithSpeakersJs(rawGenius, parsed.artists);
+  if (!genAttributed.some((g) => g.speakerSide === 1)) return null;
+
+  const genEntries = genAttributed
+    .map((g) => {
+      const norm = normalizeMatch(g.text);
+      const tok = new Set(norm.split(' ').filter((w) => w.length >= 2));
+      return norm.length >= 3 ? { norm, tok, speakerSide: g.speakerSide } : null;
+    })
+    .filter(Boolean);
+  if (!genEntries.length) return null;
+
+  let cursor = 0;
+  const assigned = lines.map((line) => {
+    const lNorm = normalizeMatch(line.text);
+    if (lNorm.length < 3) return -1;
+    const lTok = lNorm.split(' ').filter((w) => w.length >= 2);
+    const findBest = (from, to) => {
+      let bestIdx = -1;
+      let bestSc = 0;
+      for (let gi = from; gi < Math.min(to, genEntries.length); gi++) {
+        const ge = genEntries[gi];
+        let sc = 0;
+        if (lNorm === ge.norm) sc = 100;
+        else if (lNorm.length >= 7 && ge.norm.length >= 7 && (lNorm.includes(ge.norm) || ge.norm.includes(lNorm))) sc = 84;
+        else if (lTok.length && ge.tok.size) {
+          const hits = lTok.filter((t) => [...ge.tok].some((gt) => gt === t || (t.length >= 4 && gt.includes(t)))).length;
+          const ov = hits / lTok.length;
+          if (ov >= 0.65) sc = ov * 75;
+        }
+        if (sc > bestSc) {
+          bestSc = sc;
+          bestIdx = gi;
+          if (sc === 100) break;
+        }
+      }
+      return bestIdx >= 0 ? { idx: bestIdx, side: genEntries[bestIdx].speakerSide } : null;
+    };
+    const hit = findBest(cursor, cursor + 16) || findBest(0, genEntries.length);
+    if (hit) {
+      if (hit.idx >= cursor) cursor = hit.idx + 1;
+      return hit.side;
+    }
+    return -1;
+  });
+
+  let carry = 0;
+  for (let i = 0; i < assigned.length; i++) {
+    if (assigned[i] >= 0) carry = assigned[i];
+    else assigned[i] = carry;
+  }
+  if (!assigned.some((s) => s === 1)) return null;
+  return lines.map((l, idx) => ({ ...l, speakerSide: assigned[idx] }));
 }
 
 function parseLrcWithWords(lrcText, refDurationMs) {
@@ -599,17 +868,19 @@ function parseLrcWithWords(lrcText, refDurationMs) {
     if (matches.length === 0) continue;
     const last = matches[matches.length - 1];
     const rawContent = trimmed.slice(last.index + last[0].length).trim();
-    const clean = rawContent.replace(wordRegex, '$4').replace(/\s+/g, ' ').trim();
-    if (!clean || creditRe.test(clean)) continue;
+    const cleanNoWord = rawContent.replace(wordRegex, '$4').replace(/\s+/g, ' ').trim();
+    if (!cleanNoWord || creditRe.test(cleanNoWord) || BARE_BRACKET_RE.test(cleanNoWord)) continue;
+    const { tag, text: cleanText } = extractVoicePrefixJs(cleanNoWord);
     for (const m of matches) {
       const min = Number(m[1] || 0);
       const sec = Number(m[2] || 0);
       const fr = String(m[3] || '').slice(0, 3).padEnd(3, '0');
       const ms = Number(fr || 0);
-      rows.push({ timeMs: (min * 60 + sec) * 1000 + ms, rawContent, text: clean });
+      rows.push({ timeMs: (min * 60 + sec) * 1000 + ms, rawContent, text: cleanText, voiceTag: tag });
     }
   }
   rows.sort((a, b) => a.timeMs - b.timeMs);
+  const sides = assignSpeakerSidesJs(rows.map((r) => r.voiceTag));
   return rows.map((row, idx) => {
     const nextStart = rows[idx + 1]?.timeMs || Math.max(row.timeMs + 3200, refDurationMs || row.timeMs + 3200);
     const gap = Math.max(450, nextStart - row.timeMs);
@@ -619,7 +890,7 @@ function parseLrcWithWords(lrcText, refDurationMs) {
       startMs: row.timeMs + Math.round((wi / Math.max(1, tokens.length)) * singWin),
       text: w
     }));
-    return { timeMs: row.timeMs, endMs: row.timeMs + singWin, text: row.text, words };
+    return { timeMs: row.timeMs, endMs: row.timeMs + singWin, text: row.text, words, speakerSide: sides[idx] || 0 };
   });
 }
 
@@ -649,7 +920,7 @@ async function resolveCanonicalCatalogMeta(artist, title, durationMs = 0) {
 
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `v2|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
+  const key = `v3|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const buildUrls = (p) => {
@@ -738,7 +1009,7 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
     }
   }
 
-  // Fallback to Lyrics.ovh
+  // Fallback to Lyrics.ovh + Genius plain lyrics
   if (!bestSynced && !plainFallback) {
     const artForOvh = canonical?.artist || parsed.artist;
     const titleForOvh = canonical?.title || parsed.title;
@@ -748,10 +1019,18 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
         if (or.ok) {
           const oj = await or.json();
           const lines = String(oj.lyrics || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-            .map((text) => ({ timeMs: -1, endMs: -1, text, words: [] }));
+            .map((text) => ({ timeMs: -1, endMs: -1, text, words: [], speakerSide: 0 }));
           if (lines.length >= 3) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'Lyrics.ovh' };
         }
       } catch {}
+    }
+    if (!plainFallback) {
+      const rawG = await fetchGeniusRawLinesJs(parsed, canonical);
+      if (rawG) {
+        const lines = parsePlainLinesWithSpeakersJs(rawG, parsed.artists)
+          .map((g) => ({ timeMs: -1, endMs: -1, text: g.text, words: [], speakerSide: g.speakerSide }));
+        if (lines.length >= 3) plainFallback = { synced: false, lines, detectedSpeed: 1.0, source: 'Genius' };
+      }
     }
   }
 
@@ -786,7 +1065,12 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
     } catch {}
   }
 
-  const finalRes = bestSynced || plainFallback || { synced: false, lines: [], detectedSpeed: 1.0, source: '' };
+  let finalRes = bestSynced || plainFallback || { synced: false, lines: [], detectedSpeed: 1.0, source: '' };
+  const isDuetTrack = parsed.artists.length >= 2 || DUET_INLINE_RE.test(rawTitle || '') || DUET_INLINE_RE.test(rawArtist || '') || (canonical && DUET_INLINE_RE.test(canonical.artist || ''));
+  if (finalRes.synced && isDuetTrack && finalRes.lines.every((l) => !l.speakerSide)) {
+    const attributed = await enrichDuetSidesWithGeniusJs(finalRes.lines, parsed, canonical);
+    if (attributed) finalRes = { ...finalRes, lines: attributed };
+  }
   if (finalRes.lines.length > 0) lyricsCache.set(key, finalRes);
   return finalRes;
 }

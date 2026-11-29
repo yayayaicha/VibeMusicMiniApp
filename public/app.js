@@ -1443,9 +1443,12 @@
       $('lyricsSourceBadge').classList.remove('hidden');
 
       container.innerHTML = '';
+      const hasDuet = data.lines.some((l) => l.speakerSide === 1);
+      container.classList.toggle('has-duet', hasDuet);
       data.lines.forEach((line, idx) => {
         const p = document.createElement('div');
         p.className = 'lyric-line';
+        if (hasDuet && line.speakerSide === 1) p.classList.add('right');
         p.dataset.idx = String(idx);
         if (data.synced && Array.isArray(line.words) && line.words.length) {
           line.words.forEach((w) => {

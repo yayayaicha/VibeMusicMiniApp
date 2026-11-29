@@ -1408,42 +1408,12 @@
     };
   }
 
-  function updateSyncUi() {
-    if (!appState.currentTrack) return;
-    const { speed, offsetSec } = getTrackLyricSync(appState.currentTrack);
-    $('lyricSpeedVal').textContent = `${speed.toFixed(2)}×`;
-    $('lyricOffsetVal').textContent = `${offsetSec >= 0 ? '+' : ''}${offsetSec.toFixed(1)}с`;
-  }
-
-  function adjustLyricSync(action) {
-    if (!appState.currentTrack) return;
-    const k = syncKey(appState.currentTrack);
-    const cur = getTrackLyricSync(appState.currentTrack);
-    let { speed, offsetSec } = cur;
-    if (action === 'speed-minus') speed = Math.max(0.5, Number((speed - 0.05).toFixed(2)));
-    else if (action === 'speed-plus') speed = Math.min(2.0, Number((speed + 0.05).toFixed(2)));
-    else if (action === 'speed-reset') speed = Number((appState.lyricsData && appState.lyricsData.detectedSpeed) || 1.0);
-    else if (action === 'offset-minus') offsetSec = Number((offsetSec - 0.5).toFixed(1));
-    else if (action === 'offset-plus') offsetSec = Number((offsetSec + 0.5).toFixed(1));
-    else if (action === 'offset-reset') offsetSec = 0;
-
-    appState.lyricSync[k] = { speed, offsetSec };
-    scheduleServerSync();
-    updateSyncUi();
-    syncLyricsFrame();
-  }
-
-  document.querySelectorAll('[data-sync]').forEach((btn) => {
-    btn.addEventListener('click', () => adjustLyricSync(btn.dataset.sync));
-  });
-
   async function loadLyricsForTrack(track) {
     const container = $('lyricsContainer');
     container.innerHTML = '<p class="lyrics-placeholder">Ищем синхронизированный текст...</p>';
     $('lyricsSourceBadge').classList.add('hidden');
     appState.lyricsData = null;
     appState.activeLineIndex = -1;
-    updateSyncUi();
 
     try {
       const q = `title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}&durationMs=${track.durationMs || 0}`;
@@ -1452,7 +1422,6 @@
       if (trackKey(appState.currentTrack) !== trackKey(track)) return;
 
       appState.lyricsData = data;
-      updateSyncUi();
 
       if (!data.lines || !data.lines.length) {
         container.innerHTML = '<p class="lyrics-placeholder">Текст песни не найден</p>';

@@ -1389,6 +1389,25 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   filter: blur(55px) saturate(1.4);
   opacity: 0.45;
   z-index: 0;
+  transition: opacity 0.4s ease;
+}
+.canvas-bg-blur {
+  position: absolute;
+  inset: -48px;
+  width: calc(100% + 96px);
+  height: calc(100% + 96px);
+  object-fit: cover;
+  filter: blur(42px) saturate(1.35) brightness(0.68);
+  opacity: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 0.42s ease;
+}
+.full-player.lyrics-canvas-active .canvas-bg-blur {
+  opacity: 0.85;
+}
+.full-player.lyrics-canvas-active .player-bg-blur {
+  opacity: 0.14;
 }
 .player-bg-scrim {
   position: absolute;
@@ -1396,7 +1415,7 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   background: linear-gradient(180deg, rgba(8, 8, 14, 0.55) 0%, rgba(8, 8, 14, 0.88) 100%);
   z-index: 1;
 }
-.full-player > *:not(.player-bg-blur):not(.player-bg-scrim) {
+.full-player > *:not(.player-bg-blur):not(.canvas-bg-blur):not(.player-bg-scrim) {
   position: relative;
   z-index: 2;
 }

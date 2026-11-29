@@ -66,6 +66,7 @@
     activeLineIndex: -1,
     canvasVideoUrl: null,
     hlsInstance: null,
+    hlsBgInstance: null,
     audioHls: null,
     audioIsSameOrigin: true,
 
@@ -450,7 +451,19 @@
     document.querySelectorAll('.player-mode-btn').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.ppage) === clamped);
     });
+    updateLyricsVideoBackdrop();
     updateLyricsRafLoop();
+  }
+
+  function updateLyricsVideoBackdrop() {
+    const active = Boolean(appState.canvasEnabled && appState.canvasVideoUrl && appState.activePlayerPage === 1);
+    const bgVid = $('canvasLyricsBgVideo');
+    $('fullPlayer').classList.toggle('lyrics-canvas-active', active);
+    if (!bgVid) return;
+    if (active) {
+      bgVid.classList.remove('hidden');
+      bgVid.play().catch(() => {});
+    }
   }
 
   function attachHorizontalSwipe({ viewport, track, pageCount, getIndex, onSwitch, shouldIgnore }) {
@@ -1221,14 +1234,26 @@
     $('lyricsHeaderArtist').textContent = track.artist || '—';
 
     // Reset video canvas
+    appState.canvasVideoUrl = null;
+    $('fullPlayer').classList.remove('lyrics-canvas-active');
     if (appState.hlsInstance) {
       appState.hlsInstance.destroy();
       appState.hlsInstance = null;
+    }
+    if (appState.hlsBgInstance) {
+      appState.hlsBgInstance.destroy();
+      appState.hlsBgInstance = null;
     }
     const vid = $('canvasVideo');
     vid.pause();
     vid.removeAttribute('src');
     vid.classList.add('hidden');
+    const bgVid = $('canvasLyricsBgVideo');
+    if (bgVid) {
+      bgVid.pause();
+      bgVid.removeAttribute('src');
+      bgVid.classList.add('hidden');
+    }
     $('canvasBadge').classList.add('hidden');
     $('miniVideoThumb').classList.add('hidden');
     $('fullArtwork').classList.remove('hidden');
@@ -1427,16 +1452,29 @@
       if (!appState.canvasEnabled || !data.videoUrl) return;
 
       const vid = $('canvasVideo');
+      const bgVid = $('canvasLyricsBgVideo');
+      appState.canvasVideoUrl = data.videoUrl;
       if (window.Hls && window.Hls.isSupported() && data.videoUrl.includes('.m3u8')) {
         appState.hlsInstance = new window.Hls({ enableWorker: true });
         appState.hlsInstance.loadSource(data.videoUrl);
         appState.hlsInstance.attachMedia(vid);
         appState.hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => vid.play().catch(() => {}));
+        if (bgVid) {
+          appState.hlsBgInstance = new window.Hls({ enableWorker: true });
+          appState.hlsBgInstance.loadSource(data.videoUrl);
+          appState.hlsBgInstance.attachMedia(bgVid);
+          appState.hlsBgInstance.on(window.Hls.Events.MANIFEST_PARSED, () => bgVid.play().catch(() => {}));
+        }
       } else {
         vid.src = data.videoUrl;
         vid.play().catch(() => {});
+        if (bgVid) {
+          bgVid.src = data.videoUrl;
+          bgVid.play().catch(() => {});
+        }
       }
       vid.classList.remove('hidden');
+      updateLyricsVideoBackdrop();
       $('fullArtwork').classList.add('hidden');
       $('canvasBadge').classList.remove('hidden');
       $('miniVideoThumb').classList.remove('hidden');
@@ -1668,9 +1706,16 @@
     appState.canvasEnabled = e.target.checked;
     scheduleServerSync();
     if (!appState.canvasEnabled) {
+      appState.canvasVideoUrl = null;
+      $('fullPlayer').classList.remove('lyrics-canvas-active');
       const vid = $('canvasVideo');
       vid.pause();
       vid.classList.add('hidden');
+      const bgVid = $('canvasLyricsBgVideo');
+      if (bgVid) {
+        bgVid.pause();
+        bgVid.classList.add('hidden');
+      }
       $('canvasBadge').classList.add('hidden');
       $('miniVideoThumb').classList.add('hidden');
       $('fullArtwork').classList.remove('hidden');

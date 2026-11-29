@@ -899,21 +899,33 @@ function parseLrcWithWords(lrcText, refDurationMs) {
 async function resolveCanonicalCatalogMeta(artist, title, durationMs = 0) {
   const q = `${artist} ${title}`.trim() || title;
   if (!q) return null;
+  const nArt = normalizeMatch(artist || '');
+  const tTokens = normalizeMatch(title || '').split(' ').filter((w) => w.length >= 2);
+  const checkMatch = (cArt, cTitle) => {
+    const ncArt = normalizeMatch(cArt);
+    if (nArt.length >= 2 && !(ncArt.includes(nArt) || nArt.includes(ncArt))) return false;
+    if (tTokens.length > 0) {
+      const cTok = normalizeMatch(cTitle).split(' ').filter((w) => w.length >= 2);
+      const ov = tTokens.filter((t) => cTok.some((ct) => ct.includes(t) || t.includes(ct))).length / tTokens.length;
+      if (ov < 0.5) return false;
+    }
+    return true;
+  };
   try {
-    const dr = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=4`, { headers: { 'User-Agent': UA } });
+    const dr = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`, { headers: { 'User-Agent': UA } });
     if (dr.ok) {
       const dj = await dr.json();
-      const first = (dj.data || []).find((x) => x.title && x.artist?.name);
-      if (first) return { artist: first.artist.name, title: first.title_short || first.title, durationMs: Number(first.duration || 0) * 1000 };
+      const hit = (dj.data || []).find((x) => x.title && x.artist?.name && checkMatch(x.artist.name, x.title_short || x.title));
+      if (hit) return { artist: hit.artist.name, title: hit.title_short || hit.title, durationMs: Number(hit.duration || 0) * 1000 };
     }
   } catch {}
   try {
-    const ir = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=3`, { headers: { 'User-Agent': UA } });
+    const ir = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=4`, { headers: { 'User-Agent': UA } });
     if (ir.ok) {
       const ij = await ir.json();
-      const first = (ij.results || [])[0];
-      if (first?.trackName && first?.artistName) {
-        return { artist: first.artistName, title: first.trackName, durationMs: Number(first.trackTimeMillis || 0) };
+      const hit = (ij.results || []).find((x) => x.trackName && x.artistName && checkMatch(x.artistName, x.trackName));
+      if (hit) {
+        return { artist: hit.artistName, title: hit.trackName, durationMs: Number(hit.trackTimeMillis || 0) };
       }
     }
   } catch {}
@@ -1034,7 +1046,7 @@ function estimateDuetSidesFromStructureJs(lines, plainHint) {
 
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `v5|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
+  const key = `v6|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const buildUrls = (p) => {
@@ -1059,6 +1071,7 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
 
   const scanLrclib = async (urls, p) => {
     const qTitle = normalizeMatch(p.title);
+    const qTokens = qTitle.split(' ').filter((w) => w.length >= 2);
     for (const url of urls) {
       try {
         const r = await fetch(url, { headers: { 'User-Agent': 'VibeMusicMiniApp/2.0' } });
@@ -1069,16 +1082,23 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
           const rawTrackName = String(item.trackName || '');
           const cleanTrackPart = rawTrackName.split(/\s+[–—-]\s+/)[1] || rawTrackName;
           const cTitle = normalizeMatch(cleanTrackPart);
+          const fullTrackNorm = normalizeMatch(rawTrackName);
+          const cTokens = cTitle.split(' ').filter((w) => w.length >= 2);
           const cArt = normalizeMatch(item.artistName || '');
           const matchesArt = p.artists.some((a) => {
             const na = normalizeMatch(a);
-            return na.length >= 2 && (cArt.includes(na) || na.includes(cArt));
+            return na.length >= 2 && (cArt.includes(na) || na.includes(cArt) || fullTrackNorm.includes(na));
           });
-          if (!cTitle.includes(qTitle) && !qTitle.includes(cTitle) && !matchesArt) continue;
+          // Strict artist verification: never return lyrics of a different artist when we know who the artist is
+          if (p.artists.length > 0 && !matchesArt) continue;
+          const titleOv = qTokens.length ? qTokens.filter((t) => cTokens.some((ct) => ct === t || ct.includes(t) || t.includes(ct))).length / qTokens.length : 1;
+          if (titleOv < 0.55 && !cTitle.includes(qTitle) && !qTitle.includes(cTitle)) continue;
+          if (!p.artists.length && qTokens.length >= 2 && titleOv < 0.65) continue;
 
-          let sc = matchesArt ? 75 : (p.artists.length ? -20 : 15);
+          let sc = matchesArt ? 85 : 15;
           if (cTitle === qTitle) sc += 75;
           else if (cTitle.includes(qTitle) || qTitle.includes(cTitle)) sc += 38;
+          sc += Math.round(titleOv * 40);
           const cDur = Number(item.duration || 0) * 1000;
           if (durationMs > 15000 && cDur > 15000) {
             const ratio = cDur / durationMs;
@@ -1169,7 +1189,18 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
       clearTimeout(tm);
       if (nr.ok) {
         const nj = await nr.json();
-        const song = nj?.result?.songs?.[0];
+        const songs = nj?.result?.songs || [];
+        const qNormT = normalizeMatch(canonical?.title || parsed.title || '');
+        const song = songs.find((s) => {
+          const sn = normalizeMatch(s.name || '');
+          const sa = normalizeMatch((s.artists || []).map((a) => a.name).join(' '));
+          const titleOk = sn === qNormT || sn.includes(qNormT) || qNormT.includes(sn);
+          const artOk = parsed.artists.length === 0 || parsed.artists.some((a) => {
+            const na = normalizeMatch(a);
+            return na.length >= 2 && (sa.includes(na) || na.includes(sa));
+          });
+          return titleOk && artOk;
+        });
         if (song?.id) {
           const lr = await fetch(`https://music.163.com/api/song/lyric?id=${song.id}&lv=1&tv=-1`, {
             headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' }

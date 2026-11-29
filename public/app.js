@@ -66,6 +66,7 @@
     activeLineIndex: -1,
     canvasVideoUrl: null,
     hlsInstance: null,
+    audioHls: null,
     audioIsSameOrigin: true,
 
     // Web Audio EQ
@@ -1261,8 +1262,17 @@
       $('fullFormatBadge').textContent = appState.currentFormatInfo;
       appState.audioIsSameOrigin = !info.isHls;
 
+      if (appState.audioHls) {
+        try { appState.audioHls.destroy(); } catch (_) {}
+        appState.audioHls = null;
+      }
+      audioEl.pause();
+      audioEl.removeAttribute('src');
+      audioEl.load();
+
       if (info.isHls && window.Hls && window.Hls.isSupported()) {
-        const audioHls = new window.Hls();
+        const audioHls = new window.Hls({ enableWorker: true });
+        appState.audioHls = audioHls;
         audioHls.loadSource(info.streamUrl);
         audioHls.attachMedia(audioEl);
       } else {
@@ -1330,24 +1340,43 @@
   audioEl.addEventListener('ended', () => playNext(true));
 
   let isSeeking = false;
+  let seekLockTargetSec = -1;
+  let seekLockUntilMs = 0;
+
   function getEffectiveDurationSec() {
     const metaSec = appState.currentTrack && appState.currentTrack.durationMs > 5000
       ? appState.currentTrack.durationMs / 1000
       : 0;
     const elDur = audioEl.duration;
-    if (Number.isFinite(elDur) && elDur > 5) {
-      if (metaSec > 15 && Math.abs(elDur - metaSec) <= 6) return metaSec;
-      return elDur;
+    if (metaSec > 15) {
+      if (Number.isFinite(elDur) && elDur > 5) {
+        if (Math.abs(elDur - metaSec) <= 5) return elDur;
+        if (audioEl.currentTime > metaSec + 1.5 && elDur > metaSec) return elDur;
+      }
+      return metaSec;
     }
+    if (Number.isFinite(elDur) && elDur > 5) return elDur;
     return metaSec;
   }
 
+  audioEl.addEventListener('seeked', () => {
+    seekLockTargetSec = -1;
+    seekLockUntilMs = 0;
+    syncLyricsFrame();
+  });
+
   audioEl.addEventListener('timeupdate', () => {
     const dur = getEffectiveDurationSec();
-    const cur = audioEl.currentTime;
+    const rawCur = audioEl.currentTime;
+    const nowPerf = performance.now();
+    const holdingSeek = seekLockTargetSec >= 0 && nowPerf < seekLockUntilMs && Math.abs(rawCur - seekLockTargetSec) > 1.5;
+    if (!holdingSeek && seekLockTargetSec >= 0 && Math.abs(rawCur - seekLockTargetSec) <= 1.5) {
+      seekLockTargetSec = -1;
+    }
+    const cur = holdingSeek ? seekLockTargetSec : rawCur;
 
     // Enforce A-B Loop
-    if (appState.abLoop.a !== null && appState.abLoop.b !== null && cur >= appState.abLoop.b) {
+    if (appState.abLoop.a !== null && appState.abLoop.b !== null && rawCur >= appState.abLoop.b) {
       audioEl.currentTime = appState.abLoop.a;
       return;
     }
@@ -1365,6 +1394,20 @@
     }
   });
 
+  function commitSliderSeek() {
+    const dur = getEffectiveDurationSec();
+    if (Number.isFinite(dur) && dur > 0) {
+      const target = Math.max(0, Math.min(dur - 0.35, ($('seekSlider').value / 1000) * dur));
+      seekLockTargetSec = target;
+      seekLockUntilMs = performance.now() + 2000;
+      try { audioEl.currentTime = target; } catch (_) {}
+      $('timeElapsed').textContent = formatTime(target);
+      $('timeRemaining').textContent = `-${formatTime(Math.max(0, dur - target))}`;
+    }
+    isSeeking = false;
+    syncLyricsFrame();
+  }
+
   $('seekSlider').addEventListener('input', () => {
     isSeeking = true;
     const dur = getEffectiveDurationSec();
@@ -1374,14 +1417,7 @@
       $('timeRemaining').textContent = `-${formatTime(Math.max(0, dur - target))}`;
     }
   });
-  $('seekSlider').addEventListener('change', () => {
-    const dur = getEffectiveDurationSec();
-    if (Number.isFinite(dur) && dur > 0) {
-      audioEl.currentTime = Math.min(dur - 0.5, ($('seekSlider').value / 1000) * dur);
-    }
-    isSeeking = false;
-    syncLyricsFrame();
-  });
+  $('seekSlider').addEventListener('change', commitSliderSeek);
 
   async function loadCanvasForTrack(track) {
     try {

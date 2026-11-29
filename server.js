@@ -298,13 +298,15 @@ async function resolveTrackStream(trackId, titleHint = '', artistHint = '') {
   const sorted = [...transcodings].sort((a, b) => {
     const score = (t) => {
       const proto = t?.format?.protocol || '';
-      const mime = t?.format?.mime_type || '';
-      const preset = t?.preset || '';
+      const mime = String(t?.format?.mime_type || '').toLowerCase();
+      const preset = String(t?.preset || '').toLowerCase();
       let s = 0;
-      if (proto === 'progressive') s += 100;
-      if (preset.includes('mp3')) s += 30;
-      if (preset.includes('aac_160k')) s += 50;
-      if (mime.includes('opus')) s += 25;
+      if (preset.includes('aac_160k')) s += 160;
+      else if (preset.includes('aac_96k') || (mime.includes('mp4') && proto === 'hls')) s += 130;
+      if (proto === 'progressive') s += 110;
+      if (preset.includes('mp3') && proto === 'hls') s += 45;
+      if (preset.includes('abr') || mime === 'audio/mpegurl') s -= 50;
+      if (mime.includes('opus') && proto === 'hls') s -= 80;
       return s;
     };
     return score(b) - score(a);
@@ -839,9 +841,9 @@ async function enrichDuetSidesWithGeniusJs(lines, parsed, canonical) {
       }
       return bestIdx >= 0 ? { idx: bestIdx, side: genEntries[bestIdx].speakerSide } : null;
     };
-    const hit = findBest(cursor, cursor + 16) || findBest(0, genEntries.length);
+    const hit = findBest(cursor, cursor + 8);
     if (hit) {
-      if (hit.idx >= cursor) cursor = hit.idx + 1;
+      cursor = hit.idx + 1;
       return hit.side;
     }
     return -1;
@@ -964,7 +966,7 @@ function estimateDuetSidesFromStructureJs(lines, plainHint) {
       continue;
     }
     const gapMs = (i > 0 && lines[i].timeMs > 0 && lines[i - 1].timeMs >= 0) ? (lines[i].timeMs - lines[i - 1].timeMs) : 0;
-    if ((gapMs >= 3800 && linesSinceBoundary >= 3) || gapMs >= 6200) {
+    if ((gapMs >= 5200 && linesSinceBoundary >= 4) || gapMs >= 6800) {
       sectionStart[i] = true;
       linesSinceBoundary = 1;
     } else {
@@ -975,7 +977,7 @@ function estimateDuetSidesFromStructureJs(lines, plainHint) {
   const sections = [];
   let sStart = 0;
   for (let i = 1; i < n; i++) {
-    if (sectionStart[i] && i - sStart >= 2) {
+    if (sectionStart[i] && i - sStart >= 4) {
       sections.push([sStart, i]);
       sStart = i;
     }
@@ -1032,7 +1034,7 @@ function estimateDuetSidesFromStructureJs(lines, plainHint) {
 
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `v4|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
+  const key = `v5|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const buildUrls = (p) => {
@@ -1349,7 +1351,9 @@ app.get('/api/audio', async (req, res) => {
       const val = upstream.headers.get(h);
       if (val) res.setHeader(h, val);
     }
-    if (!upstream.headers.get('accept-ranges')) res.setHeader('accept-ranges', 'bytes');
+    if (!upstream.headers.get('accept-ranges') && (upstream.headers.get('content-length') || upstream.headers.get('content-range'))) {
+      res.setHeader('accept-ranges', 'bytes');
+    }
     if (req.query.download === '1') {
       const safeName = `${artist || 'VibeMusic'} - ${title || id}`.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
       res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(safeName)}.mp3"`);

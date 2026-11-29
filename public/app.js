@@ -1450,27 +1450,23 @@
         p.className = 'lyric-line';
         if (hasDuet && line.speakerSide === 1) p.classList.add('right');
         p.dataset.idx = String(idx);
-        if (data.synced && Array.isArray(line.words) && line.words.length) {
-          line.words.forEach((w) => {
-            const span = document.createElement('span');
-            span.className = 'lyric-word';
-            const blurSpan = document.createElement('span');
-            blurSpan.className = 'lw-blur';
-            blurSpan.textContent = w.text;
-            const sharpSpan = document.createElement('span');
-            sharpSpan.className = 'lw-sharp';
-            sharpSpan.setAttribute('aria-hidden', 'true');
-            sharpSpan.textContent = w.text;
-            span.appendChild(blurSpan);
-            span.appendChild(sharpSpan);
-            p.appendChild(span);
-          });
-        } else {
-          if (data.synced) p.classList.add('no-words');
-          p.textContent = line.text;
-        }
         if (data.synced) {
           p.classList.add('upcoming');
+          const wrap = document.createElement('span');
+          wrap.className = 'll-wrap';
+          const blurSpan = document.createElement('span');
+          blurSpan.className = 'll-blur';
+          blurSpan.textContent = line.text;
+          const sharpSpan = document.createElement('span');
+          sharpSpan.className = 'll-sharp';
+          sharpSpan.setAttribute('aria-hidden', 'true');
+          sharpSpan.textContent = line.text;
+          wrap.appendChild(blurSpan);
+          wrap.appendChild(sharpSpan);
+          p.appendChild(wrap);
+        } else {
+          p.classList.add('plain');
+          p.textContent = line.text;
         }
         if (data.synced) {
           p.addEventListener('click', () => {
@@ -1494,7 +1490,7 @@
     if (!data || !data.synced || !data.lines || !data.lines.length || !appState.currentTrack) return;
 
     const { speed, offsetSec } = getTrackLyricSync(appState.currentTrack);
-    const virtualMs = (audioEl.currentTime + offsetSec) * 1000 * speed;
+    const virtualMs = (audioEl.currentTime + offsetSec) * 1000 * speed + 120 * speed;
     const lines = data.lines;
 
     let activeIdx = -1;
@@ -1510,16 +1506,15 @@
         const el = domLines[i];
         const isPast = activeIdx >= 0 && i < activeIdx;
         const isUpcoming = activeIdx < 0 || i > activeIdx;
+        const dist = activeIdx < 0 ? i + 1 : Math.abs(i - activeIdx);
         el.classList.toggle('active', i === activeIdx);
         el.classList.toggle('past', isPast);
         el.classList.toggle('upcoming', isUpcoming);
+        el.classList.toggle('far', i !== activeIdx && dist >= 2);
         if (i !== activeIdx) {
-          el.querySelectorAll('.lyric-word').forEach((w) => {
-            w.classList.remove('active');
-            w.classList.toggle('done', isPast);
-            w.style.removeProperty('--p1');
-            w.style.removeProperty('--p2');
-          });
+          el.classList.remove('line-done');
+          el.style.removeProperty('--lp1');
+          el.style.removeProperty('--lp2');
         }
       }
       if (activeIdx >= 0 && domLines[activeIdx]) {
@@ -1528,35 +1523,29 @@
     }
 
     if (activeIdx >= 0 && domLines[activeIdx]) {
+      const el = domLines[activeIdx];
       const line = lines[activeIdx];
-      const words = line.words || [];
-      const spans = domLines[activeIdx].querySelectorAll('.lyric-word');
-      const lineEndMs = line.endMs || (lines[activeIdx + 1] ? lines[activeIdx + 1].timeMs : line.timeMs + 3500);
+      const nextStart = (lines[activeIdx + 1] && lines[activeIdx + 1].timeMs > line.timeMs)
+        ? lines[activeIdx + 1].timeMs
+        : line.timeMs + 3400;
+      const effectiveEnd = (line.endMs && line.endMs > line.timeMs + 280)
+        ? Math.min(line.endMs, nextStart)
+        : nextStart;
+      const lineDur = Math.max(450, effectiveEnd - line.timeMs);
+      const progress = Math.max(0, Math.min(1, (virtualMs - line.timeMs) / lineDur));
 
-      for (let wIdx = 0; wIdx < words.length; wIdx++) {
-        const span = spans[wIdx];
-        if (!span) continue;
-        const wStart = words[wIdx].startMs;
-        const wEnd = wIdx + 1 < words.length ? words[wIdx + 1].startMs : lineEndMs;
-        if (virtualMs >= wEnd) {
-          span.classList.remove('active');
-          span.classList.add('done');
-          span.style.removeProperty('--p1');
-          span.style.removeProperty('--p2');
-        } else if (virtualMs >= wStart) {
-          span.classList.remove('done');
-          span.classList.add('active');
-          const spanDur = Math.max(80, wEnd - wStart);
-          const progress = Math.max(0, Math.min(1, (virtualMs - wStart) / spanDur));
-          const p1 = Math.max(0, Math.min(98, progress * 118 - 18));
-          const p2 = Math.max(p1 + 2, Math.min(100, progress * 118 + 4));
-          span.style.setProperty('--p1', `${p1.toFixed(1)}%`);
-          span.style.setProperty('--p2', `${p2.toFixed(1)}%`);
-        } else {
-          span.classList.remove('active', 'done');
-          span.style.removeProperty('--p1');
-          span.style.removeProperty('--p2');
-        }
+      if (progress >= 0.998) {
+        el.classList.add('line-done');
+        el.style.removeProperty('--lp1');
+        el.style.removeProperty('--lp2');
+      } else {
+        el.classList.remove('line-done');
+        const feather = 34;
+        const center = progress * (100 + feather) - feather / 2;
+        const lp1 = Math.max(0.1, Math.min(99.5, center - feather / 2));
+        const lp2 = Math.max(lp1 + 0.3, Math.min(99.9, center + feather / 2));
+        el.style.setProperty('--lp1', `${lp1.toFixed(1)}%`);
+        el.style.setProperty('--lp2', `${lp2.toFixed(1)}%`);
       }
     }
   }

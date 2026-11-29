@@ -39,6 +39,8 @@ const transcodingCache = new Map();
 const streamCache = new Map();
 const lyricsCache = new Map();
 const canvasCache = new Map();
+const progressiveAudioCache = new Map(); // trackId -> { buf: Buffer, contentType: string, at: number }
+const progressiveAudioInflight = new Map();
 
 // -------------------- Telegram InitData Verification & Persistence --------------------
 function verifyTelegramInitData(initData) {
@@ -854,6 +856,19 @@ async function enrichDuetSidesWithGeniusJs(lines, parsed, canonical) {
     if (assigned[i] >= 0) carry = assigned[i];
     else assigned[i] = carry;
   }
+  if (assigned.length >= 5) {
+    for (let i = 1; i < assigned.length - 1; i++) {
+      if (assigned[i] !== assigned[i - 1] && assigned[i] !== assigned[i + 1] && assigned[i - 1] === assigned[i + 1]) {
+        assigned[i] = assigned[i - 1];
+      }
+    }
+    for (let i = 1; i < assigned.length - 2; i++) {
+      if (assigned[i] === assigned[i + 1] && assigned[i] !== assigned[i - 1] && assigned[i - 1] === assigned[i + 2]) {
+        assigned[i] = assigned[i - 1];
+        assigned[i + 1] = assigned[i - 1];
+      }
+    }
+  }
   if (!assigned.some((s) => s === 1)) return null;
   return lines.map((l, idx) => ({ ...l, speakerSide: assigned[idx] }));
 }
@@ -944,109 +959,9 @@ function looksLikeCollabArtistJs(str) {
   return new Set(parts.map((p) => p.toLowerCase())).size >= 2;
 }
 
-function estimateDuetSidesFromStructureJs(lines, plainHint) {
-  const n = lines.length;
-  if (n < 6) return null;
-  const sectionStart = new Array(n).fill(false);
-  sectionStart[0] = true;
-
-  if (plainHint) {
-    const stanzas = String(plainHint).split(/\r?\n\s*\r?\n+/)
-      .map((blk) => blk.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !BARE_BRACKET_RE.test(l)))
-      .filter((blk) => blk.length > 0);
-    if (stanzas.length >= 2) {
-      let lCursor = 0;
-      for (const blk of stanzas) {
-        const firstNorm = normalizeMatch(blk[0]);
-        if (firstNorm.length < 3) continue;
-        for (let li = lCursor; li < n; li++) {
-          const ln = normalizeMatch(lines[li].text);
-          if (ln === firstNorm || (ln.length >= 6 && firstNorm.length >= 6 && (ln.includes(firstNorm) || firstNorm.includes(ln)))) {
-            sectionStart[li] = true;
-            lCursor = li + 1;
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  let linesSinceBoundary = 0;
-  for (let i = 0; i < n; i++) {
-    if (sectionStart[i]) {
-      linesSinceBoundary = 1;
-      continue;
-    }
-    const gapMs = (i > 0 && lines[i].timeMs > 0 && lines[i - 1].timeMs >= 0) ? (lines[i].timeMs - lines[i - 1].timeMs) : 0;
-    if ((gapMs >= 5200 && linesSinceBoundary >= 4) || gapMs >= 6800) {
-      sectionStart[i] = true;
-      linesSinceBoundary = 1;
-    } else {
-      linesSinceBoundary += 1;
-    }
-  }
-
-  const sections = [];
-  let sStart = 0;
-  for (let i = 1; i < n; i++) {
-    if (sectionStart[i] && i - sStart >= 4) {
-      sections.push([sStart, i]);
-      sStart = i;
-    }
-  }
-  sections.push([sStart, n]);
-
-  if (sections.length < 2) {
-    const mid = Math.max(3, Math.min(n - 3, Math.floor(n / 2)));
-    sections.length = 0;
-    sections.push([0, mid], [mid, n]);
-  }
-
-  const secLineSets = sections.map(([a, b]) => new Set(lines.slice(a, b).map((l) => normalizeMatch(l.text)).filter((s) => s.length >= 4)));
-  const secSide = new Array(sections.length).fill(0);
-  let nextSide = 0;
-  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
-    if (sIdx === 0) {
-      secSide[0] = 0;
-      nextSide = 1;
-      continue;
-    }
-    const curSet = secLineSets[sIdx];
-    let matchedSide = -1;
-    if (curSet.size > 0) {
-      for (let pIdx = 0; pIdx < sIdx; pIdx++) {
-        const pSet = secLineSets[pIdx];
-        if (!pSet.size) continue;
-        const hits = [...curSet].filter((x) => pSet.has(x)).length;
-        if (hits / curSet.size >= 0.45) {
-          matchedSide = secSide[pIdx];
-          break;
-        }
-      }
-    }
-    if (matchedSide >= 0) {
-      secSide[sIdx] = matchedSide;
-    } else {
-      secSide[sIdx] = nextSide;
-      nextSide = 1 - nextSide;
-    }
-  }
-
-  if (!secSide.some((s) => s === 1) && sections.length >= 2) {
-    secSide[1] = 1;
-  }
-
-  const out = lines.map((l) => ({ ...l }));
-  sections.forEach(([a, b], sIdx) => {
-    const side = secSide[sIdx];
-    for (let i = a; i < b; i++) out[i].speakerSide = side;
-  });
-  return out.some((l) => l.speakerSide === 1) ? out : null;
-}
-
 async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
   const parsed = cleanLyricsQuery(rawTitle, rawArtist);
-  const key = `v6|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
+  const key = `v7|${parsed.tempoMode}|${normalizeMatch(parsed.artist)}|${normalizeMatch(parsed.title)}|${Math.floor(durationMs / 4000)}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const buildUrls = (p) => {
@@ -1224,9 +1139,8 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
     looksLikeCollabArtistJs(rawArtist) ||
     looksLikeCollabArtistJs(bestCandArtistHint) ||
     (canonical && looksLikeCollabArtistJs(canonical.artist));
-  if (isDuetTrack && finalRes.lines.length >= 6 && finalRes.lines.every((l) => !l.speakerSide)) {
-    const attributed = (await enrichDuetSidesWithGeniusJs(finalRes.lines, parsed, canonical))
-      || estimateDuetSidesFromStructureJs(finalRes.lines, bestPlainHint);
+  if (isDuetTrack && finalRes.lines.length >= 4 && finalRes.lines.every((l) => !l.speakerSide)) {
+    const attributed = await enrichDuetSidesWithGeniusJs(finalRes.lines, parsed, canonical);
     if (attributed) finalRes = { ...finalRes, lines: attributed };
   }
   if (finalRes.lines.length > 0) lyricsCache.set(key, finalRes);
@@ -1235,14 +1149,34 @@ async function fetchLyrics(rawTitle, rawArtist, durationMs = 0) {
 
 async function fetchMotionCover(title, artist) {
   const parsed = cleanLyricsQuery(title, artist);
-  const key = `${parsed.artist.toLowerCase()}|${parsed.title.toLowerCase()}`;
+  const key = `v2|${parsed.artist.toLowerCase()}|${parsed.title.toLowerCase()}`;
   if (canvasCache.has(key)) return canvasCache.get(key);
   try {
+    const tNorm = normalizeMatch(parsed.title || '');
+    const tTok = tNorm.split(' ').filter((w) => w.length >= 2);
+    const aNorm = normalizeMatch(parsed.artist || '');
+    const aTok = aNorm.split(' ').filter((w) => w.length >= 2);
+    if (!tNorm) return null;
+
     const term = encodeURIComponent(`${parsed.artist} ${parsed.title}`.trim());
-    const searchRes = await fetch(`https://itunes.apple.com/search?term=${term}&entity=song&limit=3`, { headers: { 'User-Agent': UA } });
+    const searchRes = await fetch(`https://itunes.apple.com/search?term=${term}&entity=song&limit=5`, { headers: { 'User-Agent': UA } });
     if (!searchRes.ok) return null;
     const data = await searchRes.json();
-    const albumUrl = (data.results || []).find((x) => String(x.collectionViewUrl || '').startsWith('https://music.apple.com/'))?.collectionViewUrl;
+    const hit = (data.results || []).find((x) => {
+      if (!String(x.collectionViewUrl || '').startsWith('https://music.apple.com/')) return false;
+      const cnT = normalizeMatch(x.trackName || '');
+      const cnA = normalizeMatch(x.artistName || '');
+      const cTokT = cnT.split(' ').filter((w) => w.length >= 2);
+      const tOk = cnT === tNorm || cnT.includes(tNorm) || (tTok.length > 0 && tTok.filter((t) => cTokT.some((ct) => ct === t || (t.length >= 4 && ct.includes(t)))).length / tTok.length >= 0.85);
+      if (!tOk) return false;
+      if (aTok.length > 0) {
+        const cTokA = cnA.split(' ').filter((w) => w.length >= 2);
+        const aOk = cnA.includes(aNorm) || aNorm.includes(cnA) || aTok.some((t) => cTokA.includes(t));
+        if (!aOk) return false;
+      }
+      return true;
+    });
+    const albumUrl = hit?.collectionViewUrl;
     if (!albumUrl) return null;
     const pageRes = await fetch(albumUrl, { headers: { 'User-Agent': UA } });
     if (!pageRes.ok) return null;
@@ -1364,6 +1298,63 @@ app.get('/api/resolve', async (req, res) => {
   }
 });
 
+function serveCachedAudioRange(req, res, cached, dlHeaders) {
+  const total = cached.buf.length;
+  res.setHeader('accept-ranges', 'bytes');
+  res.setHeader('content-type', cached.contentType || 'audio/mpeg');
+  res.setHeader('cache-control', 'no-store');
+  if (dlHeaders) dlHeaders();
+
+  const rangeHeader = String(req.headers.range || '');
+  const m = rangeHeader.match(/bytes=(\d+)-(\d*)/i);
+  if (m) {
+    const start = Math.min(total - 1, Math.max(0, Number(m[1])));
+    const end = m[2] ? Math.min(total - 1, Math.max(start, Number(m[2]))) : total - 1;
+    res.status(206);
+    res.setHeader('content-range', `bytes ${start}-${end}/${total}`);
+    res.setHeader('content-length', String(end - start + 1));
+    res.end(cached.buf.subarray(start, end + 1));
+  } else {
+    res.status(200);
+    res.setHeader('content-length', String(total));
+    res.end(cached.buf);
+  }
+}
+
+async function cacheProgressiveAudioLossless(id, url) {
+  if (progressiveAudioCache.has(id)) return progressiveAudioCache.get(id);
+  if (progressiveAudioInflight.has(id)) return progressiveAudioInflight.get(id);
+  const p = (async () => {
+    try {
+      const resp = await fetch(url, { headers: { 'User-Agent': UA } });
+      if (!resp.ok || !resp.body) return null;
+      const contentType = resp.headers.get('content-type') || 'audio/mpeg';
+      const chunks = [];
+      let totalBytes = 0;
+      const MAX_BYTES = 28 * 1024 * 1024;
+      for await (const chunk of Readable.fromWeb(resp.body)) {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += b.length;
+        if (totalBytes > MAX_BYTES) return null;
+        chunks.push(b);
+      }
+      const entry = { buf: Buffer.concat(chunks), contentType, at: Date.now() };
+      while (progressiveAudioCache.size >= 6) {
+        const oldestKey = progressiveAudioCache.keys().next().value;
+        progressiveAudioCache.delete(oldestKey);
+      }
+      progressiveAudioCache.set(id, entry);
+      return entry;
+    } catch {
+      return null;
+    } finally {
+      progressiveAudioInflight.delete(id);
+    }
+  })();
+  progressiveAudioInflight.set(id, p);
+  return p;
+}
+
 app.get('/api/audio', async (req, res) => {
   try {
     const id = String(req.query.id || '');
@@ -1371,11 +1362,30 @@ app.get('/api/audio', async (req, res) => {
     const artist = String(req.query.artist || '');
     if (!id) return res.status(400).end();
     const resolved = await resolveTrackStream(id, title, artist);
+    const applyDlHeaders = () => {
+      if (req.query.download === '1') {
+        const safeName = `${artist || 'VibeMusic'} - ${title || id}`.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+        res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(safeName)}.mp3"`);
+      }
+    };
+
+    const cached = progressiveAudioCache.get(id);
+    if (cached) {
+      return serveCachedAudioRange(req, res, cached, applyDlHeaders);
+    }
+
     const headers = { 'User-Agent': UA };
     if (req.headers.range) headers.Range = req.headers.range;
 
     const upstream = await fetch(resolved.url, { headers });
     if (!upstream.ok && upstream.status !== 206) return res.status(upstream.status).end();
+
+    // If client requested a Range seek but upstream ignored it (returned 200 without content-range), buffer lossless & serve true 206
+    const hasValidRange = upstream.status === 206 && Boolean(upstream.headers.get('content-range'));
+    if (req.headers.range && !hasValidRange && req.query.download !== '1') {
+      const filled = await cacheProgressiveAudioLossless(id, resolved.url);
+      if (filled) return serveCachedAudioRange(req, res, filled, applyDlHeaders);
+    }
 
     res.status(upstream.status);
     for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
@@ -1385,11 +1395,11 @@ app.get('/api/audio', async (req, res) => {
     if (!upstream.headers.get('accept-ranges') && (upstream.headers.get('content-length') || upstream.headers.get('content-range'))) {
       res.setHeader('accept-ranges', 'bytes');
     }
-    if (req.query.download === '1') {
-      const safeName = `${artist || 'VibeMusic'} - ${title || id}`.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
-      res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(safeName)}.mp3"`);
-    }
+    applyDlHeaders();
     res.setHeader('cache-control', 'no-store');
+    if (req.query.download !== '1' && !req.headers.range) {
+      cacheProgressiveAudioLossless(id, resolved.url).catch(() => {});
+    }
     if (upstream.body) Readable.fromWeb(upstream.body).pipe(res);
     else res.end();
   } catch {

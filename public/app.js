@@ -1297,7 +1297,7 @@
       audioEl.load();
 
       if (info.isHls && window.Hls && window.Hls.isSupported()) {
-        const audioHls = new window.Hls({ enableWorker: true });
+        const audioHls = new window.Hls({ enableWorker: true, maxBufferLength: 60, backBufferLength: 60 });
         appState.audioHls = audioHls;
         audioHls.loadSource(info.streamUrl);
         audioHls.attachMedia(audioEl);
@@ -1357,7 +1357,6 @@
     updatePlayPauseButtons();
     updateLyricsRafLoop();
   });
-  audioEl.addEventListener('loadedmetadata', applyPlaybackRate);
   audioEl.addEventListener('pause', () => {
     appState.isPlaying = false;
     updatePlayPauseButtons();
@@ -1368,6 +1367,16 @@
   let isSeeking = false;
   let seekLockTargetSec = -1;
   let seekLockUntilMs = 0;
+  let pendingSeekOnReadySec = -1;
+
+  audioEl.addEventListener('loadedmetadata', () => {
+    applyPlaybackRate();
+    if (pendingSeekOnReadySec >= 0) {
+      const t = pendingSeekOnReadySec;
+      pendingSeekOnReadySec = -1;
+      try { audioEl.currentTime = t; } catch (_) {}
+    }
+  });
 
   function getEffectiveDurationSec() {
     const metaSec = appState.currentTrack && appState.currentTrack.durationMs > 5000
@@ -1425,8 +1434,12 @@
     if (Number.isFinite(dur) && dur > 0) {
       const target = Math.max(0, Math.min(dur - 0.35, ($('seekSlider').value / 1000) * dur));
       seekLockTargetSec = target;
-      seekLockUntilMs = performance.now() + 2000;
-      try { audioEl.currentTime = target; } catch (_) {}
+      seekLockUntilMs = performance.now() + 2200;
+      if (audioEl.readyState >= 1) {
+        try { audioEl.currentTime = target; } catch (_) {}
+      } else {
+        pendingSeekOnReadySec = target;
+      }
       $('timeElapsed').textContent = formatTime(target);
       $('timeRemaining').textContent = `-${formatTime(Math.max(0, dur - target))}`;
     }
@@ -1444,6 +1457,8 @@
     }
   });
   $('seekSlider').addEventListener('change', commitSliderSeek);
+  $('seekSlider').addEventListener('touchend', () => { if (isSeeking) commitSliderSeek(); }, { passive: true });
+  $('seekSlider').addEventListener('pointerup', () => { if (isSeeking) commitSliderSeek(); });
 
   async function loadCanvasForTrack(track) {
     try {

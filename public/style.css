@@ -1622,6 +1622,12 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   min-width: 44px;
   text-align: center;
 }
+.lyrics-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .lyrics-status-badge {
   align-self: flex-start;
   font-size: 10px;
@@ -1630,6 +1636,17 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-muted);
+}
+.lyrics-dir-btn {
+  margin-left: auto;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.10);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
 }
 
 .lyrics-container {
@@ -1725,6 +1742,63 @@ body.theme-blue .fav-btn.animate-pop .fav-burst {
   transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.36s ease;
 }
 .lyric-line.past.far .ll-sharp {
+  color: rgba(255, 255, 255, 0.24);
+}
+/* Режим 2 («Сбоку»): слева направо по словам с тем же размытием спереди и чёткостью сзади */
+.lyric-word {
+  position: relative;
+  display: inline-block;
+  margin-right: 0.26em;
+  vertical-align: baseline;
+}
+.lyric-word .lw-blur {
+  display: inline-block;
+  color: rgba(255, 255, 255, 0.38);
+  filter: blur(2.1px);
+  transition: opacity 0.26s ease, filter 0.26s ease, color 0.26s ease;
+}
+.lyric-line.upcoming.far .lyric-word .lw-blur {
+  color: rgba(255, 255, 255, 0.24);
+  filter: blur(2.8px);
+}
+.lyric-word .lw-sharp {
+  position: absolute;
+  inset: 0;
+  color: #ffffff;
+  filter: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.lyric-word.active .lw-blur {
+  opacity: 1;
+  filter: blur(2.1px);
+  -webkit-mask-image: linear-gradient(90deg, transparent var(--p1, 0%), #000 var(--p2, 26%));
+  mask-image: linear-gradient(90deg, transparent var(--p1, 0%), #000 var(--p2, 26%));
+}
+.lyric-word.active .lw-sharp {
+  opacity: 1;
+  color: #ffffff;
+  text-shadow: 0 0 16px rgba(255, 255, 255, 0.28);
+  -webkit-mask-image: linear-gradient(90deg, #000 var(--p1, 0%), transparent var(--p2, 26%));
+  mask-image: linear-gradient(90deg, #000 var(--p1, 0%), transparent var(--p2, 26%));
+}
+.lyric-word.done .lw-blur {
+  opacity: 0;
+}
+.lyric-word.done .lw-sharp {
+  opacity: 1;
+  filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: #ffffff;
+  text-shadow: 0 0 16px rgba(255, 255, 255, 0.28);
+}
+.lyric-line.past .lyric-word.done .lw-sharp {
+  color: rgba(255, 255, 255, 0.38);
+  text-shadow: none;
+  transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.36s ease;
+}
+.lyric-line.past.far .lyric-word.done .lw-sharp {
   color: rgba(255, 255, 255, 0.24);
 }
 

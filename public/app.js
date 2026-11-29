@@ -63,6 +63,7 @@
 
     // Lyrics & Canvas
     lyricsData: null,
+    lyricsSweepMode: (localStorage.getItem('vm_lyrics_sweep_mode') === 'side') ? 'side' : 'top',
     activeLineIndex: -1,
     canvasVideoUrl: null,
     hlsInstance: null,
@@ -1494,6 +1495,82 @@
     };
   }
 
+  function updateLyricsDirBtnUi() {
+    const btn = $('lyricsDirBtn');
+    if (btn) btn.textContent = appState.lyricsSweepMode === 'side' ? '→ Сбоку' : '↓ Сверху';
+  }
+  updateLyricsDirBtnUi();
+  if ($('lyricsDirBtn')) {
+    $('lyricsDirBtn').addEventListener('click', () => {
+      appState.lyricsSweepMode = appState.lyricsSweepMode === 'side' ? 'top' : 'side';
+      try { localStorage.setItem('vm_lyrics_sweep_mode', appState.lyricsSweepMode); } catch (_) {}
+      updateLyricsDirBtnUi();
+      if (appState.lyricsData && appState.lyricsData.lines && appState.lyricsData.lines.length) {
+        renderLoadedLyrics(appState.lyricsData, appState.currentTrack);
+      }
+    });
+  }
+
+  function renderLoadedLyrics(data, track) {
+    const container = $('lyricsContainer');
+    container.innerHTML = '';
+    appState.activeLineIndex = -1;
+    const hasDuet = data.lines.some((l) => l.speakerSide === 1);
+    const useSide = appState.lyricsSweepMode === 'side';
+    container.classList.toggle('has-duet', hasDuet);
+    data.lines.forEach((line, idx) => {
+      const p = document.createElement('div');
+      p.className = 'lyric-line';
+      if (hasDuet && line.speakerSide === 1) p.classList.add('right');
+      p.dataset.idx = String(idx);
+      if (data.synced && useSide && Array.isArray(line.words) && line.words.length) {
+        p.classList.add('upcoming');
+        line.words.forEach((w) => {
+          const span = document.createElement('span');
+          span.className = 'lyric-word';
+          const blurSpan = document.createElement('span');
+          blurSpan.className = 'lw-blur';
+          blurSpan.textContent = w.text;
+          const sharpSpan = document.createElement('span');
+          sharpSpan.className = 'lw-sharp';
+          sharpSpan.setAttribute('aria-hidden', 'true');
+          sharpSpan.textContent = w.text;
+          span.appendChild(blurSpan);
+          span.appendChild(sharpSpan);
+          p.appendChild(span);
+        });
+      } else if (data.synced) {
+        p.classList.add('upcoming');
+        const wrap = document.createElement('span');
+        wrap.className = 'll-wrap';
+        const blurSpan = document.createElement('span');
+        blurSpan.className = 'll-blur';
+        blurSpan.textContent = line.text;
+        const sharpSpan = document.createElement('span');
+        sharpSpan.className = 'll-sharp';
+        sharpSpan.setAttribute('aria-hidden', 'true');
+        sharpSpan.textContent = line.text;
+        wrap.appendChild(blurSpan);
+        wrap.appendChild(sharpSpan);
+        p.appendChild(wrap);
+      } else {
+        p.classList.add('plain');
+        p.textContent = line.text;
+      }
+      if (data.synced && track) {
+        p.addEventListener('click', () => {
+          const { speed, offsetSec } = getTrackLyricSync(track);
+          const targetSec = Math.max(0, (line.timeMs / 1000) / speed - offsetSec);
+          audioEl.currentTime = targetSec;
+          if (audioEl.paused) audioEl.play().catch(() => {});
+          syncLyricsFrame();
+        });
+      }
+      container.appendChild(p);
+    });
+    syncLyricsFrame();
+  }
+
   async function loadLyricsForTrack(track) {
     const container = $('lyricsContainer');
     container.innerHTML = '<p class="lyrics-placeholder">Ищем синхронизированный текст...</p>';
@@ -1516,44 +1593,7 @@
       $('lyricsSourceBadge').textContent = `${data.source || 'LRCLIB'} ${data.synced ? '• LIVE SYNC' : '• ТЕКСТ'}`;
       $('lyricsSourceBadge').classList.remove('hidden');
 
-      container.innerHTML = '';
-      const hasDuet = data.lines.some((l) => l.speakerSide === 1);
-      container.classList.toggle('has-duet', hasDuet);
-      data.lines.forEach((line, idx) => {
-        const p = document.createElement('div');
-        p.className = 'lyric-line';
-        if (hasDuet && line.speakerSide === 1) p.classList.add('right');
-        p.dataset.idx = String(idx);
-        if (data.synced) {
-          p.classList.add('upcoming');
-          const wrap = document.createElement('span');
-          wrap.className = 'll-wrap';
-          const blurSpan = document.createElement('span');
-          blurSpan.className = 'll-blur';
-          blurSpan.textContent = line.text;
-          const sharpSpan = document.createElement('span');
-          sharpSpan.className = 'll-sharp';
-          sharpSpan.setAttribute('aria-hidden', 'true');
-          sharpSpan.textContent = line.text;
-          wrap.appendChild(blurSpan);
-          wrap.appendChild(sharpSpan);
-          p.appendChild(wrap);
-        } else {
-          p.classList.add('plain');
-          p.textContent = line.text;
-        }
-        if (data.synced) {
-          p.addEventListener('click', () => {
-            const { speed, offsetSec } = getTrackLyricSync(track);
-            const targetSec = Math.max(0, (line.timeMs / 1000) / speed - offsetSec);
-            audioEl.currentTime = targetSec;
-            if (audioEl.paused) audioEl.play().catch(() => {});
-            syncLyricsFrame();
-          });
-        }
-        container.appendChild(p);
-      });
-      syncLyricsFrame();
+      renderLoadedLyrics(data, track);
     } catch (_) {
       container.innerHTML = '<p class="lyrics-placeholder">Не удалось загрузить текст</p>';
     }
@@ -1566,6 +1606,7 @@
     const { speed, offsetSec } = getTrackLyricSync(appState.currentTrack);
     const virtualMs = (audioEl.currentTime + offsetSec) * 1000 * speed + 120 * speed;
     const lines = data.lines;
+    const useSide = appState.lyricsSweepMode === 'side';
 
     let activeIdx = -1;
     for (let i = 0; i < lines.length; i++) {
@@ -1589,6 +1630,12 @@
           el.classList.remove('line-done');
           el.style.removeProperty('--lp1');
           el.style.removeProperty('--lp2');
+          el.querySelectorAll('.lyric-word').forEach((w) => {
+            w.classList.remove('active');
+            w.classList.toggle('done', isPast);
+            w.style.removeProperty('--p1');
+            w.style.removeProperty('--p2');
+          });
         }
       }
       if (activeIdx >= 0 && domLines[activeIdx]) {
@@ -1605,21 +1652,53 @@
       const effectiveEnd = (line.endMs && line.endMs > line.timeMs + 280)
         ? Math.min(line.endMs, nextStart)
         : nextStart;
-      const lineDur = Math.max(450, effectiveEnd - line.timeMs);
-      const progress = Math.max(0, Math.min(1, (virtualMs - line.timeMs) / lineDur));
 
-      if (progress >= 0.998) {
-        el.classList.add('line-done');
-        el.style.removeProperty('--lp1');
-        el.style.removeProperty('--lp2');
+      if (useSide && Array.isArray(line.words) && line.words.length) {
+        const spans = el.querySelectorAll('.lyric-word');
+        const words = line.words;
+        for (let wIdx = 0; wIdx < words.length; wIdx++) {
+          const span = spans[wIdx];
+          if (!span) continue;
+          const wStart = words[wIdx].startMs;
+          const wEnd = wIdx + 1 < words.length ? words[wIdx + 1].startMs : effectiveEnd;
+          if (virtualMs >= wEnd) {
+            span.classList.remove('active');
+            span.classList.add('done');
+            span.style.removeProperty('--p1');
+            span.style.removeProperty('--p2');
+          } else if (virtualMs >= wStart) {
+            span.classList.remove('done');
+            span.classList.add('active');
+            const spanDur = Math.max(80, wEnd - wStart);
+            const progress = Math.max(0, Math.min(1, (virtualMs - wStart) / spanDur));
+            const feather = 26;
+            const center = progress * (100 + feather) - feather / 2;
+            const p1 = Math.max(0.1, Math.min(99.5, center - feather / 2));
+            const p2 = Math.max(p1 + 0.3, Math.min(99.9, center + feather / 2));
+            span.style.setProperty('--p1', `${p1.toFixed(1)}%`);
+            span.style.setProperty('--p2', `${p2.toFixed(1)}%`);
+          } else {
+            span.classList.remove('active', 'done');
+            span.style.removeProperty('--p1');
+            span.style.removeProperty('--p2');
+          }
+        }
       } else {
-        el.classList.remove('line-done');
-        const feather = 34;
-        const center = progress * (100 + feather) - feather / 2;
-        const lp1 = Math.max(0.1, Math.min(99.5, center - feather / 2));
-        const lp2 = Math.max(lp1 + 0.3, Math.min(99.9, center + feather / 2));
-        el.style.setProperty('--lp1', `${lp1.toFixed(1)}%`);
-        el.style.setProperty('--lp2', `${lp2.toFixed(1)}%`);
+        const lineDur = Math.max(450, effectiveEnd - line.timeMs);
+        const progress = Math.max(0, Math.min(1, (virtualMs - line.timeMs) / lineDur));
+        if (progress >= 0.998) {
+          el.classList.add('line-done');
+          el.style.removeProperty('--lp1');
+          el.style.removeProperty('--lp2');
+        } else {
+          el.classList.remove('line-done');
+          const feather = 34;
+          const center = progress * (100 + feather) - feather / 2;
+          const lp1 = Math.max(0.1, Math.min(99.5, center - feather / 2));
+          const lp2 = Math.max(lp1 + 0.3, Math.min(99.9, center + feather / 2));
+          el.style.setProperty('--lp1', `${lp1.toFixed(1)}%`);
+          el.style.setProperty('--lp2', `${lp2.toFixed(1)}%`);
+        }
       }
     }
   }
